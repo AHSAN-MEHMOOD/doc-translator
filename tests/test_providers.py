@@ -108,3 +108,28 @@ def test_gemini_provider_default_client_retries_and_times_out(monkeypatch):
     opts = seen["http_options"]
     assert opts.timeout and opts.timeout >= 60_000
     assert opts.retry_options.attempts >= 4 and 429 in opts.retry_options.http_status_codes
+
+
+def test_gemini_client_is_created_once_across_threads(monkeypatch):
+    # the engine calls the provider from several threads; a second Client replaced the first, which was then
+    # garbage-collected and closed while a request was still using it ("the client has been closed")
+    import threading
+
+    from doctranslate.translate import gemini_provider as gp
+
+    made = []
+
+    class SlowClient:
+        def __init__(self, **kw):
+            threading.Event().wait(0.05)  # time.sleep is patched out in conftest
+            made.append(self)
+
+    monkeypatch.setattr(gp.genai, "Client", SlowClient)
+    p = gp.GeminiProvider()
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(p.client)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(made) == 1 and all(c is made[0] for c in got)

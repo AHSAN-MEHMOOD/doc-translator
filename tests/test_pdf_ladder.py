@@ -130,3 +130,14 @@ def test_single_line_widens_into_free_space_on_its_row_before_shrinking():
     neighbour = (geo.box[2] + 25, geo.box[1], 400, geo.box[3])  # something else on the same row
     rect, ev = fit_block(_page(), geo, wide, [neighbour], 780, text_x=(72, 523))
     assert ev is not None and geo.box[2] + 1 < rect[2] <= neighbour[0] - SIZE + 0.01  # gutter kept clear
+
+
+def test_ladder_starts_at_the_width_fit_size():
+    import dataclasses
+
+    geo = dataclasses.replace(_geo(3, 1.2), fit=0.9)
+    page = _page()
+    rect, ev = fit_block(page, geo, build_html(_text(_geo(3, 1.2), 3), geo), [], 780)
+    assert ev is None
+    sizes = {round(s["size"], 1) for b in page.get_text("dict")["blocks"] for ln in b["lines"] for s in ln["spans"]}
+    assert sizes == {9.0}

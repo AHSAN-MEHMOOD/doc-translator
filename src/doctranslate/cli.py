@@ -48,9 +48,9 @@ def _utf8_console() -> None:
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="doctranslate", description="Layout-preserving document translation")
     sub = ap.add_subparsers(dest="command", required=True)
-    t = sub.add_parser("translate", help="translate a .docx file")
+    t = sub.add_parser("translate", help="translate a .docx or .pdf file")
     t.add_argument("input", type=Path)
-    t.add_argument("-o", "--output", type=Path, help="default: <input>.<target>.docx next to the input")
+    t.add_argument("-o", "--output", type=Path, help="default: <input>.<target>.docx (or .pdf) next to the input")
     t.add_argument("--source", required=True, help="source language code, e.g. en")
     t.add_argument("--target", required=True, help="target language code, e.g. ur")
     t.add_argument("--profile", default="general", help="general | legal | ngo | academic")
@@ -79,32 +79,50 @@ def _translate(args) -> int:
     if not src_path.is_file():
         raise UsageError(f"input file not found: {src_path}")
     suffix = src_path.suffix.lower()
-    if suffix == ".pdf":
-        raise UsageError("PDF support arrives in milestone M2; for now convert the PDF to .docx or use a .docx")
-    if suffix != ".docx":
-        raise UsageError(f"unsupported file type {suffix!r}; supported: .docx")
+    if suffix not in (".docx", ".pdf"):
+        raise UsageError(f"unsupported file type {suffix!r}; supported: .docx, .pdf")
+    is_pdf = suffix == ".pdf"
     try:
         src, tgt = get_language(args.source), get_language(args.target)
         profile = load_profile(args.profile)
         glossary = load_glossary(args.glossary) if args.glossary else None
     except (UnknownLanguageError, UnknownProfileError, ValueError, OSError) as e:
         raise UsageError(str(e)) from None
+    if is_pdf and tgt.rtl:
+        raise UsageError("PDF output in Urdu/Arabic arrives in M3; use a .docx input or an LTR target")
+    out: Path = args.output or src_path.with_name(f"{src_path.stem}.{tgt.code}{suffix}")
+
+    if is_pdf:
+        from doctranslate.pdf.extract import EncryptedPdfError, ScannedPdfError
+        from doctranslate.pdf.reader import read_pdf
+
+        try:
+            doc, session = read_pdf(src_path, src.code, tgt.code)
+        except (ScannedPdfError, EncryptedPdfError) as e:
+            raise UsageError(str(e)) from None
+    else:
+        doc, session = read_docx(src_path, src.code, tgt.code)
     provider = _provider(args, tgt)
-    out: Path = args.output or src_path.with_name(f"{src_path.stem}.{tgt.code}.docx")
 
     if args.cache != ":memory:":
         Path(args.cache).parent.mkdir(parents=True, exist_ok=True)
     cache = TranslationCache(args.cache)
 
-    doc, session = read_docx(src_path, src.code, tgt.code)
-    print(f"{src_path.name}: {len(doc.blocks)} paragraphs, {src.name} -> {tgt.name}, profile {profile.name}", file=sys.stderr)
+    unit = "blocks" if is_pdf else "paragraphs"
+    print(f"{src_path.name}: {len(doc.blocks)} {unit}, {src.name} -> {tgt.name}, profile {profile.name}", file=sys.stderr)
     engine = TranslationEngine(provider, profile, src, tgt, glossary=glossary, cache=cache)
     stats = engine.translate_document(
         doc, progress=lambda done, total: print(f"\rtranslated {done}/{total}", end="", file=sys.stderr)
     )
     print(file=sys.stderr)
-    write_docx(doc, session, out)
-    report = build_report(doc, stats, tgt, session.warnings, glossary, session.locked_text)
+    if is_pdf:
+        from doctranslate.pdf.writer import write_pdf
+
+        write_pdf(doc, session, out)
+        report = build_report(doc, stats, tgt, session.warnings, glossary, pdf_info=session.qa_info())
+    else:
+        write_docx(doc, session, out)
+        report = build_report(doc, stats, tgt, session.warnings, glossary, session.locked_text)
     qa_path = out.with_name(out.name + ".qa.json")
     qa_path.write_text(report.to_json(), encoding="utf-8")
     cache.close()

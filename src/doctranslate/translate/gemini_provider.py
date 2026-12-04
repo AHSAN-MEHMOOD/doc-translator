@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import httpx2
 from google import genai
@@ -38,17 +39,22 @@ class GeminiProvider:
         self.model = model
         self.thinking_level = thinking_level
         self._client = client
+        self._lock = threading.Lock()
 
     @property
     def client(self):
-        if self._client is None:
-            self._client = genai.Client(http_options=types.HttpOptions(
-                timeout=REQUEST_TIMEOUT_MS,
-                retry_options=types.HttpRetryOptions(
-                    attempts=5, initial_delay=2.0, max_delay=60.0, http_status_codes=[408, 429, 500, 502, 503, 504],
-                ),
-            ))
-        return self._client
+        # one client for all engine threads: a replaced client is garbage-collected and closes its connection
+        # under a request still using it ("Cannot send a request, as the client has been closed")
+        with self._lock:
+            if self._client is None:
+                self._client = genai.Client(http_options=types.HttpOptions(
+                    timeout=REQUEST_TIMEOUT_MS,
+                    retry_options=types.HttpRetryOptions(
+                        attempts=5, initial_delay=2.0, max_delay=60.0,
+                        http_status_codes=[408, 429, 500, 502, 503, 504],
+                    ),
+                ))
+            return self._client
 
     def translate_batch(self, req: BatchRequest) -> BatchResult:
         config = types.GenerateContentConfig(

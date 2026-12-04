@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from pathlib import Path
 
 import pymupdf
@@ -13,6 +14,7 @@ from doctranslate.pdf.extract import (
     DOT_GLYPH_SHARE, NASTALIQ_DOTS_WARNING, EncryptedPdfError, Line, detached_dot_share, has_rtl_text, page_lines,
     preflight,
 )
+from doctranslate.pdf.fonts import font_for
 from doctranslate.pdf.group import RawBlock, align_of, group_lines, line_height_of, to_tagged, unreadable
 from doctranslate.pdf.session import BlockGeo, Box, PdfSession
 
@@ -20,6 +22,7 @@ log = logging.getLogger(__name__)
 
 FIGURE_MAX_AREA = 0.3  # images covering less of the page than this may be figures ...
 FIGURE_MAX_LINES = 6  # ... and text over a figure is kept only if it is a few labels, not a story
+FIT_MIN = 0.8  # the width fit never sets text smaller than this share of the original size
 
 
 def _inside_any(line: Line, boxes: list[Box]) -> bool:
@@ -65,6 +68,18 @@ def _h_edges(page: pymupdf.Page) -> list[Box]:
     return out
 
 
+def _measure_widths(lines: list[Line], ink: Counter, bundled: Counter) -> None:
+    """Add each span's drawn width and its width in the bundled font, per original font."""
+    for ln in lines:
+        for sp in ln.spans:
+            chars = [c for c in sp.chars if not c.c.isspace()]
+            if len(chars) < 3:
+                continue
+            st = sp.style
+            ink[st.font] += chars[-1].bbox[2] - chars[0].bbox[0]
+            bundled[st.font] += font_for(st.family, st.bold, st.italic).text_length(sp.text.strip(), fontsize=st.size)
+
+
 def reading_order(blocks: list[RawBlock], page_width: float, rtl: bool = False) -> list[RawBlock]:
     """Top to bottom; between full-width blocks, the left column before the right one (right first on
     right-to-left pages)."""
@@ -99,6 +114,8 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
     page_rects: list[pymupdf.Rect] = []
     objects: list[list[Box]] = []
     rules: list[list[Box]] = []
+    ink: Counter = Counter()
+    bundled: Counter = Counter()
     for page in pdf:
         page_rects.append(page.rect)
         if page.number + 1 in scanned:
@@ -123,6 +140,8 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
         if (has_rtl_text(page) and NASTALIQ_DOTS_WARNING not in session.warnings
                 and detached_dot_share(page) > DOT_GLYPH_SHARE):
             session.warnings.append(NASTALIQ_DOTS_WARNING)
+        if not has_rtl_text(page):
+            _measure_widths(lines, ink, bundled)
         cells, table_boxes = _tables(page)
         grouped = group_lines(lines, cells, page.number, _h_edges(page) if cells else [])
         pages.append(reading_order(grouped, page.rect.width, has_rtl_text(page)))
@@ -130,6 +149,8 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
         rules.append(_short_rules(page))
 
     classify(pages, page_rects, body_size(pages), objects, rules)
+    # Noto is wider than most fonts (Calibri, Times): one factor per font keeps paragraphs at one size
+    fit = {f: min(1.0, max(FIT_MIN, ink[f] / bundled[f])) for f in ink if bundled[f] > 0}
 
     for pno, blocks in enumerate(pages):
         width = page_rects[pno].width
@@ -144,7 +165,7 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
             session.geo[block.id] = BlockGeo(
                 page=pno, box=rb.bbox, span_rects=rects, base=base, groups=groups,
                 align=align_of(rb, width), line_height=line_height_of(rb), marker=rb.marker,
-                baseline=rb.lines[0].baseline, lines=len(rb.lines),
+                baseline=rb.lines[0].baseline, lines=len(rb.lines), fit=round(fit.get(base.font, 1.0), 3),
             )
     pdf.close()
     log.info("read %d blocks from %d pages (%d scanned)", len(doc.blocks), session.page_count, len(scanned))

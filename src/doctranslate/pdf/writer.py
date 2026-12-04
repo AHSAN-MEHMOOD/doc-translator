@@ -44,10 +44,11 @@ def _style_css(st: SpanStyle, base: SpanStyle) -> str:
         parts.append(f"font-style: {'italic' if st.italic else 'normal'}")
     if st.color != base.color:
         parts.append(f"color: {_hex(st.color)}")
+    # sizes relative to the paragraph's (em), so scaling the paragraph's font-size scales everything
     if st.superscript:
-        parts.append(f"vertical-align: super; font-size: {st.size:g}px")
+        parts.append(f"vertical-align: super; font-size: {st.size / base.size:.3g}em")
     elif abs(st.size - base.size) > 0.25:
-        parts.append(f"font-size: {st.size:g}px")
+        parts.append(f"font-size: {st.size / base.size:.3g}em")
     return "; ".join(parts)
 
 
@@ -82,12 +83,13 @@ def _faces(geo: BlockGeo) -> frozenset[tuple[str, bool, bool]]:
     return frozenset((st.family, st.bold, st.italic) for st in [geo.base, *geo.groups.values()])
 
 
-def block_css(geo: BlockGeo, line_height: float | None = None) -> str:
+def block_css(geo: BlockGeo, line_height: float | None = None, scale: float = 1.0) -> str:
     b = geo.base
     lh = line_height or (geo.line_height if geo.lines > 1 else DEFAULT_LINE_HEIGHT)
     return font_css(_faces(geo)) + (
         "\nbody {margin: 0}"
-        f"\np {{margin: 0; padding: 0; font-family: ds-{b.family}; font-size: {b.size:g}px; color: {_hex(b.color)};"
+        f"\np {{margin: 0; padding: 0; font-family: ds-{b.family}; font-size: {b.size * scale:.4g}px;"
+        f" color: {_hex(b.color)};"
         f" text-align: {geo.align}; line-height: {lh:g}; font-weight: {'bold' if b.bold else 'normal'};"
         f" font-style: {'italic' if b.italic else 'normal'}}}"
     )
@@ -143,9 +145,9 @@ def widest_word(target: str, geo: BlockGeo) -> float:
     return widest
 
 
-def best_scale(html: str, css: str, width: float, height: float, scale_min: float, word: float = 0.0
-               ) -> float | None:
-    """Largest scale in [scale_min, 1] at which the HTML fits width × height (to within 1/2**SCALE_STEPS of
+def best_scale(html: str, css: str, width: float, height: float, scale_min: float, word: float = 0.0,
+               scale_max: float = 1.0) -> float | None:
+    """Largest scale in [scale_min, scale_max] at which the HTML fits width × height (to within 1/2**SCALE_STEPS of
     the bracket), or None. ``word``: width of the widest word at full size.
 
     Each layout costs milliseconds, so the search starts from an estimate: at scale s the text takes about
@@ -156,17 +158,17 @@ def best_scale(html: str, css: str, width: float, height: float, scale_min: floa
             return False
         return needed_height(html, css, width / scale) * scale <= height + FIT_EPSILON
 
+    if fits(scale_max):
+        return scale_max
     full = needed_height(html, css, width)
-    if full <= height + FIT_EPSILON and word <= width - WORD_SLACK:
-        return 1.0
-    guess = (height / full) ** 0.5 if full > 0 else 1.0
+    guess = (height / full) ** 0.5 if full > 0 else scale_max
     if word > 0:
         guess = min(guess, (width - WORD_SLACK) / word)
-    guess = min(max(guess, scale_min), 1.0)
+    guess = min(max(guess, scale_min), scale_max)
     if fits(guess):
-        lo, hi = guess, min(1.0, guess * 1.15)
+        lo, hi = guess, min(scale_max, guess * 1.15)
         if hi > lo and fits(hi):
-            lo, hi = hi, 1.0
+            lo, hi = hi, scale_max
     else:
         lo, hi = max(scale_min, guess * 0.85), guess
         if not fits(lo):
@@ -181,17 +183,19 @@ def best_scale(html: str, css: str, width: float, height: float, scale_min: floa
     return lo
 
 
-def place(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str, scale: float) -> tuple[pymupdf.Rect, float]:
-    """Insert the HTML at (about) the given scale, top-left at rect's. Returns the rect used and the scale.
+def place(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str) -> pymupdf.Rect:
+    """Insert the HTML as sized by ``css`` (the scale is in its font-size), top-left at rect's. Returns the rect
+    the text takes.
 
     The box handed to insert_htmlbox is the measured height plus a margin: PyMuPDF's own fit search can accept
-    a box that is an exact multiple of the line height and silently drop the lines that follow."""
-    height = needed_height(html, css, rect.width / scale) * scale
+    a box that is an exact multiple of the line height and silently drop the lines that follow. scale_low=1
+    keeps insert_htmlbox from choosing a size of its own."""
+    height = needed_height(html, css, rect.width)
     box = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height + PLACE_MARGIN)
-    spare, got = page.insert_htmlbox(box, html, css=css, scale_low=scale * 0.98, archive=font_archive())
+    spare, _ = page.insert_htmlbox(box, html, css=css, scale_low=1, archive=font_archive())
     if spare < 0:  # should not happen after measuring; never lose text
-        spare, got = page.insert_htmlbox(box, html, css=css, scale_low=0, archive=font_archive())
-    return pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height), got
+        page.insert_htmlbox(box, html, css=css, scale_low=0, archive=font_archive())
+    return pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height)
 
 
 def _erase(page: pymupdf.Page, geos: list[BlockGeo]) -> None:
@@ -263,7 +267,8 @@ def _widened(geo: BlockGeo, rect: pymupdf.Rect, obstacles: list[Box], text_x: tu
 
 def _try(geo: BlockGeo, html: str, rect: pymupdf.Rect, y1: float, scale_min: float, word: float
          ) -> tuple[float, float] | None:
-    """(line height, scale) of the first of ladder steps 1-3 that fits between rect's sides and y1."""
+    """(line height, scale) of the first of ladder steps 1-3 that fits between rect's sides and y1.
+    Scales are relative to the original size; "full size" is geo.fit (the bundled font at the original width)."""
     lh0 = line_height_for(geo)
     for lh in [lh0] + ([TIGHT_LINE_HEIGHT] if lh0 > TIGHT_LINE_HEIGHT else []):
         scale = _scale_in(geo, html, rect, y1, lh, scale_min, word)
@@ -275,9 +280,9 @@ def _try(geo: BlockGeo, html: str, rect: pymupdf.Rect, y1: float, scale_min: flo
 def _scale_in(geo: BlockGeo, html: str, rect: pymupdf.Rect, y1: float, lh: float, scale_min: float, word: float
               ) -> float | None:
     css = block_css(geo, lh)
-    top = text_rect(geo, lh).y0
-    scale = best_scale(html, css, rect.width, y1 - top, scale_min, word)
-    if scale is None or scale >= 1.0:
+    top = text_rect(geo, lh, geo.fit).y0
+    scale = best_scale(html, css, rect.width, y1 - top, scale_min, word, geo.fit)
+    if scale is None or scale >= geo.fit:
         return scale
     # shrinking lowers the first line's top a little (the baseline stays put): check the text still ends by y1
     while scale >= scale_min:
@@ -301,18 +306,19 @@ def fit_block(page: pymupdf.Page, geo: BlockGeo, html: str, obstacles: list[Box]
         return OverflowEvent(block_id, geo.page + 1, step, round(scale, 3))
 
     ev: OverflowEvent | None = None
-    got = _try(geo, html, rect, rect.y1, SHRINK_MIN, word)
+    shrink_min = SHRINK_MIN * geo.fit
+    got = _try(geo, html, rect, rect.y1, shrink_min, word)
     y1 = rect.y1
     if got is not None:
         lh, scale = got
         if lh != lh0:
             ev = event("tightened", scale)
-        elif scale < 1.0:
+        elif scale < geo.fit:
             ev = event("shrunk", scale)
     else:
         grown = free_below(geo.box, obstacles, page_bottom)
         if grown > rect.y1 + EDGE_TOL:
-            got = _try(geo, html, rect, grown, SHRINK_MIN, word)
+            got = _try(geo, html, rect, grown, shrink_min, word)
             if got is not None:
                 y1 = grown
                 ev = event("grown", got[1])
@@ -325,7 +331,7 @@ def fit_block(page: pymupdf.Page, geo: BlockGeo, html: str, obstacles: list[Box]
     lh, scale = got
     r = text_rect(geo, lh, scale)
     r.x0, r.x1 = rect.x0, rect.x1
-    used, _ = place(page, r, html, block_css(geo, lh), scale)
+    used = place(page, r, html, block_css(geo, lh, scale))
     return tuple(used), ev
 
 

@@ -32,6 +32,7 @@ class BlockGeo:
     marker: str | None = None  # list marker kept on the page, not in the text
     baseline: float | None = None  # baseline of the first line
     lines: int = 1  # number of text lines in the original
+    fit: float = 1.0  # size factor at which the bundled font matches the original font's text width
 
 
 @dataclass

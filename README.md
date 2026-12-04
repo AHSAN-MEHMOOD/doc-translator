@@ -43,11 +43,29 @@ What is translated: body text, headings, lists, tables (nested too), headers, fo
   - `untranslated_text`: text inside a field or content control that was kept in the source language;
 - warnings, such as tracked changes being present.
 
-Exit codes: `0` done, `2` usage error (bad language, missing file, PDF input, no API key), `3` nothing could be translated (for example the API refused every request; see the QA file), `1` unexpected error.
+Exit codes: `0` done, `2` usage error (bad language, missing file, unsupported file type, scanned or password-protected PDF, PDF with an Urdu or Arabic target, no API key), `3` nothing could be translated (for example the API refused every request; see the QA file), `1` unexpected error.
 
 Gemini requests are retried with backoff on rate limits (429) and server errors, and time out after 3 minutes.
 
-PDF input arrives in milestone M2.
+## Translate a PDF
+
+Text-based PDFs can be translated into left-to-right languages (for example English → French, or Urdu → English):
+
+```
+doctranslate translate report.pdf --source en --target fr
+# writes report.fr.pdf and report.fr.pdf.qa.json next to the input
+```
+
+The original text of each translated block is erased and the translation is set in the same place with bundled Noto fonts, keeping size, colour, bold/italic, alignment and links. Pictures, drawings, tables and page sizes stay as they are. When a translation is longer than the original, the writer, in order: shrinks it (down to 75%), tightens the line spacing, grows the box into free space below, and as a last resort shrinks further. Text is never cut off. Every block that needed this is listed under `pdf.overflow` in the QA file. Blocks shrunk below 50% are flagged `needs_review`.
+
+Kept untranslated, and counted under `pdf.kept`: rotated text, and labels inside pictures (figures). Text whose characters cannot be read (a broken font mapping) is kept as it is and reported as `failed`.
+
+Not supported yet:
+- scanned PDFs (no text layer): refused with exit code 2;
+- password-protected PDFs: refused with exit code 2;
+- Urdu or Arabic **output** from a PDF: arrives in milestone M3 (use a `.docx` input, or an LTR target).
+
+Urdu PDFs made in Word with the Nastaliq font "Urdu Typesetting" store letter dots separately, so some letters are read without their dots. The QA file warns when this happens.
 
 ## Licences of what we ship
 

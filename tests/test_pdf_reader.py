@@ -208,3 +208,12 @@ def test_two_line_centred_block_stays_centred():
 
     rb = RawBlock(0, [_row(259, 336, 160), _row(120, 475, 175)])  # "Google AI Language" / e-mail line
     assert align_of(rb, 595) == "center"
+
+
+def test_reader_measures_one_width_fit_per_font(tmp_path):
+    # Noto runs wider than most fonts (Calibri ~0.86, Times ~0.84): every block in a font gets the same
+    # size factor, so paragraphs keep one size instead of each shrinking by its own amount
+    _, s = read_pdf(simple_pdf(tmp_path), "en", "fr")
+    fits = {g.fit for g in s.geo.values() if g.base.font == "Helvetica"}
+    assert len(fits) == 1
+    assert 0.8 <= fits.pop() < 1.0

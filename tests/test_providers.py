@@ -97,3 +97,14 @@ def test_gemini_provider_api_error_raises_provider_error_without_text():
     with pytest.raises(ProviderError) as ei:
         GeminiProvider(client=client).translate_batch(BatchRequest("sys", "SECRET-DOC", ["b1"]))
     assert "429" in str(ei.value) and "SECRET-DOC" not in str(ei.value)
+
+
+def test_gemini_provider_default_client_retries_and_times_out(monkeypatch):
+    import doctranslate.translate.gemini_provider as gp
+
+    seen = {}
+    monkeypatch.setattr(gp.genai, "Client", lambda **kw: seen.update(kw) or MagicMock())
+    GeminiProvider().client
+    opts = seen["http_options"]
+    assert opts.timeout and opts.timeout >= 60_000
+    assert opts.retry_options.attempts >= 4 and 429 in opts.retry_options.http_status_codes

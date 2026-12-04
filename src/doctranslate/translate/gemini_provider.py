@@ -28,6 +28,9 @@ OUTPUT_SCHEMA = {
 }
 
 
+REQUEST_TIMEOUT_MS = 180_000  # one batch; thinking models can be slow
+
+
 class GeminiProvider:
     name = "gemini"
 
@@ -39,7 +42,12 @@ class GeminiProvider:
     @property
     def client(self):
         if self._client is None:
-            self._client = genai.Client()
+            self._client = genai.Client(http_options=types.HttpOptions(
+                timeout=REQUEST_TIMEOUT_MS,
+                retry_options=types.HttpRetryOptions(
+                    attempts=5, initial_delay=2.0, max_delay=60.0, http_status_codes=[408, 429, 500, 502, 503, 504],
+                ),
+            ))
         return self._client
 
     def translate_batch(self, req: BatchRequest) -> BatchResult:

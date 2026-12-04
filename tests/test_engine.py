@@ -126,3 +126,46 @@ def test_engine_reports_progress_and_tokens():
     doc = _doc("one", "two")
     _engine(FakeProvider(UR)).translate_document(doc, progress=lambda d, t: seen.append((d, t)))
     assert seen and seen[-1][0] == seen[-1][1]
+
+
+class _Canned:
+    """Provider that answers every item with a fixed translation."""
+    name = model = "canned"
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def translate_batch(self, req):
+        from doctranslate.translate.providers import BatchResult
+
+        self.calls.append(req)
+        ids = [item["id"] for item in json.loads(req.user)["items"]]
+        return BatchResult({i: self.answers[i] for i in ids if i in self.answers})
+
+
+def test_engine_rejects_translation_that_drops_all_text():
+    doc = _doc("See the attached note<x1/>", "Total <g1>amount</g1> due now")
+    stats = _engine(_Canned({"b0": "<x1/>", "b1": "<g1>  </g1>"})).translate_document(doc)
+    for b in doc.blocks:
+        assert b.status == BlockStatus.FAILED and b.target == b.source and "no text" in b.error
+    assert stats.failed == 2
+
+
+def test_engine_rejects_xml_illegal_characters_and_does_not_cache_them():
+    cache = TranslationCache(":memory:")
+    doc = _doc("Hello world")
+    _engine(_Canned({"b0": "سلام\x0bدنیا"}), cache=cache).translate_document(doc)
+    assert doc.blocks[0].status == BlockStatus.FAILED and "control character" in doc.blocks[0].error
+    doc2 = _doc("Hello world")
+    _engine(FakeProvider(UR), cache=cache).translate_document(doc2)
+    assert doc2.blocks[0].status == BlockStatus.TRANSLATED and "\x0b" not in doc2.blocks[0].target
+
+
+def test_engine_waits_between_retry_rounds_after_provider_errors(monkeypatch):
+    import doctranslate.translate.engine as eng
+
+    slept = []
+    monkeypatch.setattr(eng.time, "sleep", slept.append)
+    fp = FakeProvider(UR, error_first_call=True)
+    _engine(fp, config=EngineConfig(retry_delay=1.5)).translate_document(_doc("one"))
+    assert slept == [1.5]

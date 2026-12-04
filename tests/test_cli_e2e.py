@@ -63,3 +63,21 @@ def test_load_dotenv_sets_missing_vars_only(tmp_path, monkeypatch):
     load_dotenv(env)
     assert os.environ["DT_TEST_A"] == "from file" and os.environ["DT_TEST_B"] == "existing"
     assert "EMPTY" not in os.environ
+
+
+def test_cli_exits_3_when_nothing_could_be_translated(tmp_path, capsys, monkeypatch):
+    import doctranslate.cli as cli
+    from doctranslate.translate.providers import ProviderError
+
+    class Down:
+        name = model = "down"
+
+        def translate_batch(self, req):
+            raise ProviderError("Gemini API error 429")
+
+    monkeypatch.setattr(cli, "_provider", lambda args, tgt: Down())
+    src = rich_doc(tmp_path)
+    assert _run([str(src), "-o", str(tmp_path / "o.docx"), "--source", "en", "--target", "ur"]) == 3
+    err = capsys.readouterr().err
+    assert "no paragraph could be translated" in err and "429" in err
+    assert (tmp_path / "o.docx.qa.json").exists()

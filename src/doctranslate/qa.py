@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 
+from doctranslate.glossary import Glossary
 from doctranslate.inline import plain_text
 from doctranslate.languages import RTL_CHAR_RE, Language
 from doctranslate.model import BlockStatus, Document
@@ -33,7 +34,9 @@ def _letters(text: str) -> bool:
     return any(ch.isalpha() for ch in text)
 
 
-def build_report(doc: Document, stats: EngineStats, tgt: Language, warnings: list[str]) -> QAReport:
+def build_report(
+    doc: Document, stats: EngineStats, tgt: Language, warnings: list[str], glossary: Glossary | None = None
+) -> QAReport:
     issues: list[dict] = []
     for b in doc.blocks:
         src_plain = plain_text(b.source)
@@ -54,7 +57,12 @@ def build_report(doc: Document, stats: EngineStats, tgt: Language, warnings: lis
             add("unchanged", "translation is identical to the source")
             continue
         if not _letters(tgt_plain):
+            if _letters(src_plain):
+                add("empty_translation", "the translation has no text")
             continue
+        for entry in glossary.for_text(src_plain) if glossary else []:
+            if entry.target not in tgt_plain:
+                add("glossary_term_missing", f"expected {entry.target!r} for {entry.source!r}")
         has_rtl = bool(RTL_CHAR_RE.search(tgt_plain))
         if tgt.rtl and not has_rtl:
             add("no_target_script", f"no {tgt.name} letters in the translation")

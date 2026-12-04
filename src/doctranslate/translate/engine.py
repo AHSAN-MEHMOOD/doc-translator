@@ -7,6 +7,8 @@ original text as target. Logs never contain document text.
 from __future__ import annotations
 
 import logging
+import re
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -21,6 +23,8 @@ from doctranslate.translate.cache import TranslationCache, make_key
 from doctranslate.translate.prompt import build_system_prompt, build_user_payload
 from doctranslate.translate.providers import BatchRequest, Provider, ProviderError
 
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")  # not allowed in XML 1.0
+
 log = logging.getLogger(__name__)
 
 
@@ -30,6 +34,7 @@ class EngineConfig:
     max_retries: int = 2
     workers: int = 4
     context_blocks: int = 3
+    retry_delay: float = 2.0  # seconds before the first retry round after provider errors; doubles
 
 
 @dataclass
@@ -97,9 +102,13 @@ class TranslationEngine:
 
         total, done = len(pending), 0
         size = self.config.batch_size
+        provider_errors = False
         for round_no in range(self.config.max_retries + 1):
             if not pending:
                 break
+            if round_no and provider_errors and self.config.retry_delay:
+                time.sleep(self.config.retry_delay * 2 ** (round_no - 1))
+            provider_errors = False
             if round_no:
                 size = max(1, self.config.batch_size // 2**round_no)
                 log.info("retry round %d: %d items, batch size %d", round_no, len(pending), size)
@@ -112,6 +121,7 @@ class TranslationEngine:
                     try:
                         result = fut.result()
                     except ProviderError as e:
+                        provider_errors = True
                         for u in batch:
                             u.error = str(e)
                         retry.extend(batch)
@@ -181,6 +191,10 @@ class TranslationEngine:
             return "missing from LLM response"
         if not translated.strip():
             return "empty translation"
+        if _XML_ILLEGAL.search(translated):
+            return "control character in translation"
+        if not _has_letters(TOKEN_RE.sub("", plain_text(translated))):
+            return "translation has no text (only tags or symbols)"
         missing = missing_tokens(translated, u.masked.tokens)
         if missing:
             return f"protected content dropped: {', '.join(missing)}"

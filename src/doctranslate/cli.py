@@ -1,6 +1,7 @@
 """Command line: doctranslate translate INPUT [-o OUTPUT] --source en --target ur [...]
 
-Exit codes: 0 done (failed paragraphs, if any, are listed in the QA file), 2 usage error, 1 unexpected error.
+Exit codes: 0 done (failed paragraphs, if any, are listed in the QA file), 2 usage error,
+3 nothing could be translated (for example the API refused every request), 1 unexpected error.
 """
 
 from __future__ import annotations
@@ -103,7 +104,7 @@ def _translate(args) -> int:
     )
     print(file=sys.stderr)
     write_docx(doc, session, out)
-    report = build_report(doc, stats, tgt, session.warnings)
+    report = build_report(doc, stats, tgt, session.warnings, glossary)
     qa_path = out.with_name(out.name + ".qa.json")
     qa_path.write_text(report.to_json(), encoding="utf-8")
     cache.close()
@@ -115,6 +116,10 @@ def _translate(args) -> int:
         f"  QA: {len(report.issues)} issue(s), {len(report.warnings)} warning(s) -> {qa_path}",
         file=sys.stderr,
     )
+    if report.failed and not report.translated:
+        first = next(b.error for b in doc.blocks if b.status.value == "failed")
+        print(f"error: no paragraph could be translated ({first}); the output is an untranslated copy", file=sys.stderr)
+        return 3
     return 0
 
 

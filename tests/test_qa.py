@@ -33,3 +33,17 @@ def test_qa_ltr_target_flags_leftover_rtl_script():
     doc = Document("docx", "ur", "en", [_b("b0", "یہ جملہ", "یہ sentence", BlockStatus.TRANSLATED)])
     r = build_report(doc, EngineStats(translated=1), get_language("en"), [])
     assert [i["type"] for i in r.issues] == ["no_target_script"]
+
+
+def test_qa_flags_translation_without_text_and_missing_glossary_term():
+    from doctranslate.glossary import Glossary, GlossaryEntry
+
+    doc = Document("docx", "en", "ur", [
+        _b("b0", "See note<x1/>", "<x1/>", BlockStatus.TRANSLATED),
+        _b("b1", "The Licensee shall pay", "صارف ادا کرے گا", BlockStatus.TRANSLATED),
+        _b("b2", "The Licensee agrees", "لائسنس یافتہ متفق ہے", BlockStatus.TRANSLATED),
+    ])
+    gl = Glossary([GlossaryEntry("Licensee", "لائسنس یافتہ")])
+    r = build_report(doc, EngineStats(translated=3), get_language("ur"), [], glossary=gl)
+    assert {(i["block_id"], i["type"]) for i in r.issues} == {("b0", "empty_translation"), ("b1", "glossary_term_missing")}
+    assert "لائسنس یافتہ" in next(i for i in r.issues if i["type"] == "glossary_term_missing")["detail"]

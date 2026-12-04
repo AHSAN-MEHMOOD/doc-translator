@@ -35,7 +35,12 @@ def _letters(text: str) -> bool:
 
 
 def build_report(
-    doc: Document, stats: EngineStats, tgt: Language, warnings: list[str], glossary: Glossary | None = None
+    doc: Document,
+    stats: EngineStats,
+    tgt: Language,
+    warnings: list[str],
+    glossary: Glossary | None = None,
+    locked_text: dict[str, str] | None = None,
 ) -> QAReport:
     issues: list[dict] = []
     for b in doc.blocks:
@@ -50,6 +55,8 @@ def build_report(
         if b.status == BlockStatus.FAILED:
             add("failed", b.error or "unknown error")
             continue
+        if locked_text and b.id in locked_text:
+            add("untranslated_text", f"text inside a field or content control was kept: {locked_text[b.id][:_PREVIEW]!r}")
         if b.status != BlockStatus.TRANSLATED or b.target is None:
             continue
         tgt_plain = plain_text(b.target)

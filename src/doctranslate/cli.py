@@ -104,7 +104,7 @@ def _translate(args) -> int:
     )
     print(file=sys.stderr)
     write_docx(doc, session, out)
-    report = build_report(doc, stats, tgt, session.warnings, glossary)
+    report = build_report(doc, stats, tgt, session.warnings, glossary, session.locked_text)
     qa_path = out.with_name(out.name + ".qa.json")
     qa_path.write_text(report.to_json(), encoding="utf-8")
     cache.close()

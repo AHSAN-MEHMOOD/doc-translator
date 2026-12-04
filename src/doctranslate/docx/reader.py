@@ -28,7 +28,9 @@ from doctranslate.model import Block, BlockKind, Document
 MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
 _NOTE_SKIP_TYPES = {"separator", "continuationSeparator", "continuationNotice"}
 _RUN_IGNORED = {qn("w:rPr"), qn("w:lastRenderedPageBreak")}
-_FLATTEN = {qn("w:smartTag"), qn("w:ins"), qn("w:customXml")}
+_FLATTEN = {qn("w:smartTag"), qn("w:ins"), qn("w:moveTo"), qn("w:customXml")}
+_IGNORED_CHILDREN = {qn("w:pPr"), qn("w:proofErr")}
+_TEXT_RESULT_FIELDS = {"HYPERLINK", "REF"}  # fields whose display text is ordinary prose
 _WHOLE_ATOM = {qn("w:fldSimple")}
 
 
@@ -60,6 +62,7 @@ class DocxSession:
     handles: dict[str, ParagraphHandle] = field(default_factory=dict)
     raw_parts: list[tuple[object, etree._Element]] = field(default_factory=list)  # generic parts to re-serialize
     warnings: list[str] = field(default_factory=list)
+    locked_text: dict[str, str] = field(default_factory=dict)  # block id -> text left inside fields/controls
 
 
 # ---------------------------------------------------------------- formatting signatures
@@ -107,6 +110,8 @@ def _sdt_template(sdt: etree._Element) -> etree._Element:
     for child in sdt:
         if child.tag != qn("w:sdtContent"):
             tpl.append(copy.deepcopy(child))
+    for binding in tpl.findall(f"{qn('w:sdtPr')}/{qn('w:dataBinding')}"):
+        binding.getparent().remove(binding)  # a bound control would show the stored source text again
     etree.SubElement(tpl, qn("w:sdtContent"))
     return tpl
 
@@ -119,6 +124,7 @@ class _Piece:
     atom: AtomSpec | None
     rpr: etree._Element | None
     hyperlink: etree._Element | None
+    marker: bool = False  # position-only node (bookmark, comment range, equation) directly in w:p
 
 
 def _fld_type(run: etree._Element) -> str | None:
@@ -126,72 +132,140 @@ def _fld_type(run: etree._Element) -> str | None:
     return fc.get(qn("w:fldCharType")) if fc is not None else None
 
 
-def _walk(p: etree._Element, warnings: set[str]) -> tuple[list[_Piece], list[etree._Element]]:
+def _field_result(nodes: list[etree._Element]) -> list[etree._Element] | None:
+    """Display-text runs of a complete top-level field whose result is ordinary text (HYPERLINK, REF)."""
+    if not nodes or any(n.tag != qn("w:r") for n in nodes) or _fld_type(nodes[-1]) != "end":
+        return None
+    depth, instr, sep = 0, [], None
+    for i, run in enumerate(nodes):
+        ftype = _fld_type(run)
+        if ftype == "begin":
+            depth += 1
+        elif ftype == "end":
+            depth -= 1
+        elif ftype == "separate" and depth == 1 and sep is None:
+            sep = i
+        elif depth == 1 and sep is None:
+            instr.extend(t.text or "" for t in run.findall(qn("w:instrText")))
+    words = "".join(instr).split()
+    if sep is None or not words or words[0].upper() not in _TEXT_RESULT_FIELDS:
+        return None
+    result = nodes[sep + 1:-1]
+    if not result or any(r.find(f".//{qn('w:fldChar')}") is not None for r in result):
+        return None
+    if not any(r.find(qn("w:t")) is not None for r in result):
+        return None
+    return result
+
+
+def _run_pieces(run: etree._Element, hyperlink: etree._Element | None) -> list[_Piece]:
+    rpr = _clean_rpr(run.find(qn("w:rPr")))
+    out = []
+    for child in run:
+        if child.tag in _RUN_IGNORED:
+            continue
+        if child.tag == qn("w:t"):
+            out.append(_Piece(child.text or "", None, rpr, hyperlink))
+        else:
+            out.append(_Piece(None, AtomSpec([child], True, rpr, hyperlink), rpr, hyperlink))
+    return out
+
+
+def _depth_delta(node: etree._Element) -> int:
+    delta = 0
+    for fc in node.iter(qn("w:fldChar")):
+        ftype = fc.get(qn("w:fldCharType"))
+        delta += 1 if ftype == "begin" else -1 if ftype == "end" else 0
+    return delta
+
+
+def _walk(
+    p: etree._Element, warnings: set[str]
+) -> tuple[list[_Piece], list[etree._Element], list[list[etree._Element]]]:
+    """Pieces in reading order, the direct children the writer replaces, and field display-text runs."""
     pieces: list[_Piece] = []
     content: list[etree._Element] = []
+    subfields: list[list[etree._Element]] = []
     field_nodes: list[etree._Element] = []
     field_depth = 0
     field_ctx: tuple = (None, None)
 
-    def runs_of(node, hyperlink):
-        for child in node:
-            if child.tag == qn("w:r"):
-                yield child, hyperlink
-            elif child.tag in _FLATTEN:
-                yield from runs_of(child, hyperlink)
+    def atom(nodes, rpr=None, hyperlink=None, marker=False):
+        pieces.append(_Piece(None, AtomSpec(list(nodes), False, rpr, hyperlink), rpr, hyperlink, marker))
+
+    def finish_field(complete: bool):
+        nonlocal field_depth
+        atom(field_nodes, *field_ctx)
+        result = _field_result(field_nodes) if complete else None
+        if result:
+            subfields.append(result)
+        field_nodes.clear()
+        field_depth = 0
+
+    def collect(node):
+        """Inside a complex field everything belongs to the field's atom."""
+        nonlocal field_depth
+        field_nodes.append(node)
+        field_depth += _depth_delta(node)
+        if field_depth <= 0:
+            finish_field(True)
 
     def handle_run(run, hyperlink):
         nonlocal field_depth, field_ctx
-        rpr = _clean_rpr(run.find(qn("w:rPr")))
-        ftype = _fld_type(run)
-        if field_depth or ftype == "begin":
-            if not field_depth:
-                field_ctx = (rpr, hyperlink)
-            field_nodes.append(run)
-            if ftype == "begin":
-                field_depth += 1
-            elif ftype == "end":
-                field_depth -= 1
-                if not field_depth:
-                    pieces.append(_Piece(None, AtomSpec(list(field_nodes), False, *field_ctx), *field_ctx))
-                    field_nodes.clear()
+        if field_depth:
+            collect(run)
             return
-        for child in run:
-            if child.tag in _RUN_IGNORED:
+        if _fld_type(run) == "begin":
+            field_ctx = (_clean_rpr(run.find(qn("w:rPr"))), hyperlink)
+            collect(run)
+            return
+        pieces.extend(_run_pieces(run, hyperlink))
+
+    def inner(node, hyperlink):
+        """Children of a hyperlink, flattened wrapper or plain content control."""
+        for child in node:
+            if child.tag == qn("w:r"):
+                handle_run(child, hyperlink)
+            elif child.tag in _FLATTEN:
+                inner(child, hyperlink)
+            elif child.tag == qn("w:proofErr"):
                 continue
-            if child.tag == qn("w:t"):
-                pieces.append(_Piece(child.text or "", None, rpr, hyperlink))
+            elif field_depth:
+                collect(child)
             else:
-                pieces.append(_Piece(None, AtomSpec([child], True, rpr, hyperlink), rpr, hyperlink))
+                atom([child], None, hyperlink)
 
     for node in p:
         tag = node.tag
+        if tag in _IGNORED_CHILDREN:
+            continue
+        content.append(node)
         if tag == qn("w:r"):
-            content.append(node)
             handle_run(node, None)
+        elif field_depth:
+            collect(node)
         elif tag == qn("w:hyperlink"):
-            content.append(node)
-            link = _link_copy(node)
-            for run, hl in runs_of(node, link):
-                handle_run(run, hl)
+            inner(node, _link_copy(node))
         elif tag in _FLATTEN:
-            content.append(node)
-            if tag == qn("w:ins"):
+            if tag in (qn("w:ins"), qn("w:moveTo")):
                 warnings.add("tracked changes present: output accepts insertions")
-            for run, hl in runs_of(node, None):
-                handle_run(run, hl)
-        elif tag == qn("w:sdt") and not field_depth and (sdt_content := _plain_sdt_content(node)) is not None:
-            content.append(node)
-            for run, hl in runs_of(sdt_content, _sdt_template(node)):
-                handle_run(run, hl)
+            inner(node, None)
+        elif tag == qn("w:sdt") and (sdt_content := _plain_sdt_content(node)) is not None:
+            inner(sdt_content, _sdt_template(node))
         elif tag in _WHOLE_ATOM or tag == qn("w:sdt"):
-            content.append(node)
-            pieces.append(_Piece(None, AtomSpec([node], False, None, None), None, None))
-        elif tag in (qn("w:del"), qn("w:moveFrom"), qn("w:moveTo")):
-            warnings.add("tracked changes present: output accepts insertions")
+            atom([node])
+        else:  # bookmarks, comment ranges, equations, tracked deletions: keep their place
+            if tag in (qn("w:del"), qn("w:moveFrom")):
+                warnings.add("tracked changes present: output accepts insertions")
+            atom([node], marker=True)
     if field_nodes:  # unterminated field (spans paragraphs): keep what we saw as one atom
-        pieces.append(_Piece(None, AtomSpec(list(field_nodes), False, *field_ctx), *field_ctx))
-    return pieces, content
+        finish_field(False)
+    # markers before the first or after the last real content stay where they are, untagged
+    while pieces and pieces[0].marker:
+        content.remove(pieces.pop(0).atom.nodes[0])
+    while pieces and pieces[-1].marker:
+        content.remove(pieces.pop().atom.nodes[0])
+    return pieces, content, subfields
 
 
 def _build(pieces: list[_Piece]) -> tuple[list[Chunk], dict[int, RunGroup], dict[int, AtomSpec]]:
@@ -296,16 +370,41 @@ def _parts(d) -> list[tuple[str, BlockKind | None, etree._Element, object, bool]
             else:
                 out.append((f"ftr{ftr}", BlockKind.FOOTER, part.element, part, False))
                 ftr += 1
-    notes = {"/word/footnotes.xml": "fn", "/word/endnotes.xml": "en"}
+    notes = {
+        "/word/footnotes.xml": ("fn", BlockKind.FOOTNOTE),
+        "/word/endnotes.xml": ("en", BlockKind.FOOTNOTE),
+        "/word/comments.xml": ("cmt", BlockKind.COMMENT),
+    }
     for part in d.part.package.iter_parts():
-        tag = notes.get(str(part.partname))
+        tag, kind = notes.get(str(part.partname), (None, None))
         if tag:
             el = getattr(part, "_element", None)
             raw = el is None
             if raw:
                 el = etree.fromstring(part.blob)
-            out.append((tag, BlockKind.FOOTNOTE, el, part, raw))
+            out.append((tag, kind, el, part, raw))
     return out
+
+
+def _locked_text(atoms: dict[int, AtomSpec], exclude: set[etree._Element]) -> str:
+    """Text inside atoms (fields, complex controls) that will not be translated; text boxes excluded."""
+    parts = []
+    for spec in atoms.values():
+        for node in spec.nodes:
+            if node in exclude or node.tag in (qn("w:del"), qn("w:moveFrom")):
+                continue
+            for t in node.iter(qn("w:t")):
+                hidden = False
+                for a in t.iterancestors():
+                    if a is node:
+                        break
+                    if a.tag in (qn("w:txbxContent"), MC_FALLBACK) or a in exclude:
+                        hidden = True
+                        break
+                if not hidden and t.text:
+                    parts.append(t.text)
+    text = " ".join(" ".join(parts).split())
+    return text if any(ch.isalpha() for ch in text) else ""
 
 
 def read_docx(path: Path, source_lang: str, target_lang: str) -> tuple[Document, DocxSession]:
@@ -323,7 +422,7 @@ def read_docx(path: Path, source_lang: str, target_lang: str) -> tuple[Document,
                 if next(p.iterancestors(MC_FALLBACK), None) is not None:
                     warnings.add("legacy (VML fallback) copies of text boxes are not translated")
                 continue
-            pieces, content = _walk(p, warnings)
+            pieces, content, subfields = _walk(p, warnings)
             chunks, groups, atoms = _build(pieces)
             if not chunks:
                 continue
@@ -332,5 +431,14 @@ def read_docx(path: Path, source_lang: str, target_lang: str) -> tuple[Document,
             index += 1
             blocks.append(block)
             session.handles[block.id] = ParagraphHandle(p, groups, atoms, content)
+            result_runs = {r for runs in subfields for r in runs}
+            locked = _locked_text(atoms, result_runs)
+            if locked:
+                session.locked_text[block.id] = locked
+            for k, runs in enumerate(subfields):  # after their paragraph: the writer moves the field first
+                sub_chunks, sub_groups, sub_atoms = _build([pc for r in runs for pc in _run_pieces(r, None)])
+                sub = Block(f"{block.id}.f{k}", kind, serialize(sub_chunks), level=level)
+                blocks.append(sub)
+                session.handles[sub.id] = ParagraphHandle(p, sub_groups, sub_atoms, list(runs))
     session.warnings = sorted(warnings)
     return Document("docx", source_lang, target_lang, blocks), session

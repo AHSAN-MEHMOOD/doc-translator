@@ -40,7 +40,8 @@ def _new_wrapper(template: etree._Element) -> tuple[etree._Element, etree._Eleme
 
 def rebuild_paragraph(h: ParagraphHandle, target: str) -> None:
     """Replace the paragraph's content nodes with runs built from `target`."""
-    p = h.p
+    # the container is the paragraph, or for a field's display text the element holding its runs
+    p = h.content_nodes[0].getparent() if h.content_nodes else h.p
     insert_at = p.index(h.content_nodes[0]) if h.content_nodes else len(p)
 
     built: list[tuple[etree._Element, etree._Element | None]] = []  # (node, hyperlink template)
@@ -85,6 +86,9 @@ def write_docx(doc: Document, session: DocxSession, out_path: Path) -> None:
     for block in doc.blocks:
         if block.status == BlockStatus.TRANSLATED and block.target is not None:
             rebuild_paragraph(session.handles[block.id], block.target)
+            for sdt in session.handles[block.id].p.iterancestors(qn("w:sdt")):  # bound controls revert text
+                for binding in sdt.findall(f"{qn('w:sdtPr')}/{qn('w:dataBinding')}"):
+                    binding.getparent().remove(binding)
     apply_direction(doc, session, get_language(doc.source_lang), get_language(doc.target_lang))
     for part, root in session.raw_parts:
         part._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)

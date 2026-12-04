@@ -29,7 +29,7 @@ Put your Gemini API key in a `.env` file in the folder you run the command from.
 | `--provider fake` | Offline fake translator, for testing without an API key |
 | `--cache PATH` | Translation memory. Default: `~/.cache/doctranslate/tm.sqlite`. Re-running a document costs nothing. |
 
-What is translated: body text, headings, lists, tables (nested too), headers, footers, footnotes, endnotes and text boxes. Formatting, links, tabs, images and fields are kept. For Urdu, Arabic and other right-to-left targets, paragraphs, tables and pages are switched to right-to-left; going the other way switches them back.
+What is translated: body text, headings, lists, tables (nested too), headers, footers, footnotes, endnotes, comments, text boxes, content controls and the display text of hyperlink and cross-reference fields. Formatting, links, bookmarks, comment anchors, equations, tabs, images and fields are kept in place. Other field text (for example a table of contents) is kept as is and listed in the QA file; Word rebuilds a table of contents from the translated headings when you update fields. For Urdu, Arabic and other right-to-left targets, paragraphs, tables and pages are switched to right-to-left; going the other way switches them back.
 
 **The QA file** (`*.qa.json`) lists:
 - the counts: translated, skipped (nothing to translate) and failed;
@@ -38,8 +38,13 @@ What is translated: body text, headings, lists, tables (nested too), headers, fo
   - `failed`: the original text was kept;
   - `unchanged`: the translation is identical to the source;
   - `no_target_script`: for example, no Urdu letters in an Urdu translation;
+  - `empty_translation`: the translation lost all its text (should not happen; the engine rejects these);
+  - `glossary_term_missing`: a glossary term's required translation does not appear;
+  - `untranslated_text`: text inside a field or content control that was kept in the source language;
 - warnings, such as tracked changes being present.
 
-Exit codes: `0` done, `2` usage error (bad language, missing file, PDF input, no API key), `1` unexpected error.
+Exit codes: `0` done, `2` usage error (bad language, missing file, PDF input, no API key), `3` nothing could be translated (for example the API refused every request; see the QA file), `1` unexpected error.
+
+Gemini requests are retried with backoff on rate limits (429) and server errors, and time out after 3 minutes.
 
 PDF input arrives in milestone M2.

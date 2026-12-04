@@ -114,6 +114,13 @@ def _apply_run(r: etree._Element, tgt: Language) -> None:
             _get_or_add(rpr, "szCs", _RPR_ORDER).set(qn("w:val"), sz.get(qn("w:val")))
     else:
         lang.set(qn("w:val"), tgt.docx_lang)
+        # formatting that existed only for complex script (common in RTL documents) must carry over
+        for plain, cs in (("b", "bCs"), ("i", "iCs")):
+            if is_on(rpr.find(qn(f"w:{cs}"))) and rpr.find(qn(f"w:{plain}")) is None:
+                _set_flag(rpr, plain, _RPR_ORDER, True)
+        sz_cs = rpr.find(qn("w:szCs"))
+        if sz_cs is not None and rpr.find(qn("w:sz")) is None:
+            _get_or_add(rpr, "sz", _RPR_ORDER).set(qn("w:val"), sz_cs.get(qn("w:val")))
 
 
 def _replace_theme_cs_fonts(session: DocxSession, font: str) -> None:

@@ -17,6 +17,7 @@ class BlockKind(StrEnum):
     FOOTER = "footer"
     FOOTNOTE = "footnote"
     TEXTBOX = "textbox"
+    COMMENT = "comment"
 
 
 class BlockStatus(StrEnum):

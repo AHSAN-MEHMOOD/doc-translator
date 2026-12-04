@@ -26,7 +26,7 @@ _INNER_C0_RE = re.compile(r"(?<=\S)[\x00-\x08\x0b\x0c\x0e-\x1f](?=\S)")
 _SYMBOL_FONT_RE = re.compile(r"dingbat|wingding|webding|zapf|marlett|symbol", re.I)
 
 LIST_MARKER_RE = re.compile(
-    r"^\s*([•◦▪●○■·\-–—*]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|\(?[ivxlc]{1,6}[.)])\s+"
+    r"^\s*([•◦▪●○■·\-–—*]|\d{1,3}\s+[-–]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)]|\(?[ivxlc]{1,6}[.)])\s+"
 )
 
 
@@ -61,6 +61,11 @@ def line_size(line: Line) -> float:
     return sizes.most_common(1)[0][0] if sum(sizes.values()) else line.spans[0].style.size
 
 
+def _all_bold(line: Line) -> bool:
+    spans = [s for s in line.spans if s.text.strip()]
+    return bool(spans) and all(s.style.bold for s in spans)
+
+
 def _cell_of(line: Line, cells: list[Box]) -> int | None:
     r = pymupdf.Rect(line.bbox)
     centre = (r.tl + r.br) / 2
@@ -73,6 +78,10 @@ def _cell_of(line: Line, cells: list[Box]) -> int | None:
 def _starts_new(cur: RawBlock, ln: Line, cell: int | None) -> bool:
     prev = cur.lines[-1]
     if ln.block_no != prev.block_no or cell != cur.cell:
+        return True
+    if min(ln.bbox[2], prev.bbox[2]) <= max(ln.bbox[0], prev.bbox[0]):  # no horizontal overlap: another column
+        return True
+    if _all_bold(prev) != _all_bold(ln):  # a bold heading line at body size, then the paragraph
         return True
     ps, ls = line_size(prev), line_size(ln)
     if abs(ls - ps) / ps > SIZE_CHANGE:

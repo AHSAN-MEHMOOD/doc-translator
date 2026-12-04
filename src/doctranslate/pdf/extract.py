@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 import pymupdf
 
+from doctranslate.languages import RTL_CHAR_RE
 from doctranslate.pdf.fonts import family_for
+from doctranslate.pdf.rtl import ZERO_SPACE, is_rtl_text, repair_line
 from doctranslate.pdf.session import Box, SpanStyle
 
 # rawdict without TEXT_PRESERVE_LIGATURES, so MuPDF expands ligatures (ﬁ → f, i)
@@ -58,10 +60,9 @@ class Line:
 
     @property
     def baseline(self) -> float:
-        for s in self.spans:
-            if s.chars:
-                return s.chars[0].origin[1]
-        return self.bbox[3]
+        """Median glyph baseline (Nastaliq glyphs cascade, so the first glyph is not representative)."""
+        ys = sorted(c.origin[1] for s in self.spans for c in s.chars if not c.c.isspace())
+        return ys[len(ys) // 2] if ys else self.bbox[3]
 
 
 def _letters(text: str) -> int:
@@ -104,12 +105,15 @@ def preflight(pdf: pymupdf.Document) -> list[int]:
 
 
 def _style(span: dict, link: str | None) -> SpanStyle:
-    font, flags = span["font"], span["flags"]
+    return _make_style(span["font"], span["size"], span["color"], span["flags"], link)
+
+
+def _make_style(font: str, size: float, color: int, flags: int, link: str | None) -> SpanStyle:
     name = font.lower()
     return SpanStyle(
         font=font,
-        size=round(span["size"], 2),
-        color=span["color"],
+        size=round(size, 2),
+        color=color,
         bold=bool(flags & _BOLD_FLAG) or "bold" in name or "black" in name,
         italic=bool(flags & _ITALIC_FLAG) or "italic" in name or "oblique" in name,
         superscript=bool(flags & _SUPERSCRIPT_FLAG),
@@ -127,8 +131,11 @@ def _link_at(rect: pymupdf.Rect, links: list[dict]) -> str | None:
 
 
 def page_lines(page: pymupdf.Page) -> list[Line]:
-    """All visible text lines of a page, in MuPDF's block order."""
+    """All visible text lines of a page. Pages with Arabic-script text are rebuilt from the content stream
+    (see doctranslate.pdf.rtl); other pages use MuPDF's lines, in its block order."""
     links = page.get_links()
+    if has_rtl_text(page):
+        return _trace_lines(page, links)
     lines: list[Line] = []
     for block in page.get_text("rawdict", flags=TEXT_FLAGS)["blocks"]:
         for line in block.get("lines", []):
@@ -148,3 +155,152 @@ def page_lines(page: pymupdf.Page) -> list[Line]:
                 box |= s.bbox
             lines.append(Line(spans, tuple(box), abs(dy) < 1e-3 and dx > 0, block["number"]))
     return lines
+
+
+RTL_PAGE_MIN_LETTERS = 20  # a page is read through the content stream when it has this many ...
+RTL_PAGE_MIN_SHARE = 0.3  # ... Arabic-script letters, making up at least this share of its letters
+ROW_TOLERANCE = 0.3  # × size: spans whose baselines differ less than this share a row
+COLUMN_GAP = 2.0  # × size: a horizontal gap wider than this splits a row into separate lines
+SMALL_PIECE = 0.8  # a piece smaller than this × a neighbouring row's size ...
+SMALL_PIECE_REACH = 0.6  # ... whose baseline is within this × that size joins that row (footnote references)
+
+
+def has_rtl_text(page: pymupdf.Page) -> bool:
+    text = page.get_text()
+    letters = sum(c.isalpha() for c in text)
+    rtl = len(RTL_CHAR_RE.findall(text))
+    return rtl >= RTL_PAGE_MIN_LETTERS and rtl >= RTL_PAGE_MIN_SHARE * max(1, letters)
+
+
+def _color_int(color) -> int:
+    if isinstance(color, int):
+        return color
+    vals = list(color or [0, 0, 0])
+    if len(vals) == 1:
+        vals = vals * 3
+    if len(vals) == 4:  # CMYK
+        c, m, y, k = vals
+        vals = [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)]
+    r, g, b = (max(0, min(255, round(v * 255))) for v in vals[:3])
+    return (r << 16) | (g << 8) | b
+
+
+def visual_order(chars: list[Char], size: float) -> list[Char]:
+    """Characters of one content-stream span, left to right. Producers that draw right to left are reversed;
+    glyphs drawn on top of each other (a space and a full stop at the same place) keep their stream order."""
+    xs = [c.origin[0] for c in chars]
+    back = sum(max(0.0, a - b) for a, b in zip(xs, xs[1:]))
+    forward = sum(max(0.0, b - a) for a, b in zip(xs, xs[1:]))
+    if back > forward and back > 0.5 * size:
+        return list(reversed(chars))
+    return chars
+
+
+def _trace_lines(page: pymupdf.Page, links: list[dict]) -> list[Line]:
+    pieces = []  # (baseline, x0, size, chars in visual order, style, horizontal)
+    for sp in page.get_texttrace():
+        if sp.get("type") == 3 or sp.get("opacity", 1) == 0:
+            continue  # invisible text (an OCR layer)
+        chars = [Char(chr(c[0]) if c[0] >= 0 else "�", tuple(c[3]), tuple(c[2])) for c in sp["chars"]]
+        if not chars:
+            continue
+        chars = visual_order(chars, sp["size"])
+        box = pymupdf.Rect(chars[0].bbox)
+        for c in chars[1:]:
+            box |= c.bbox
+        style = _make_style(sp["font"], sp["size"], _color_int(sp.get("color")), sp.get("flags", 0),
+                            _link_at(box, links))
+        ys = sorted(c.origin[1] for c in chars)
+        dx, dy = sp["dir"]
+        pieces.append((ys[len(ys) // 2], box.x0, sp["size"], chars, style, abs(dy) < 1e-3 and dx > 0))
+
+    lines: list[Line] = []
+    for row in rows_of(pieces):
+        group: list = []
+        for pc in row:
+            if group:
+                prev_x1 = max(c.bbox[2] for c in group[-1][3])
+                if pc[1] - prev_x1 > COLUMN_GAP * pc[2]:
+                    lines.extend(_line_from(group))
+                    group = []
+            group.append(pc)
+        lines.extend(_line_from(group))
+    return lines
+
+
+def rows_of(pieces: list[tuple]) -> list[list[tuple]]:
+    """Cluster pieces (baseline, x0, size, ...) into rows by baseline. A small raised or lowered piece
+    (a footnote reference) joins the row of the larger text it sits in."""
+    rows: list[list] = []
+    for pc in sorted(pieces, key=lambda p: (p[0], p[1])):
+        if rows and abs(rows[-1][0][0] - pc[0]) < ROW_TOLERANCE * max(pc[2], rows[-1][0][2]):
+            rows[-1].append(pc)
+        else:
+            rows.append([pc])
+    merged: list[list] = []
+    for i, row in enumerate(rows):
+        size = max(p[2] for p in row)
+        base = row[0][0]
+        hosts = [r for r in (merged[-1] if merged else None, rows[i + 1] if i + 1 < len(rows) else None) if r]
+        host = next((r for r in hosts if size < SMALL_PIECE * max(p[2] for p in r)
+                     and abs(r[0][0] - base) < SMALL_PIECE_REACH * max(p[2] for p in r)), None)
+        if host is not None:
+            host.extend(row)
+        else:
+            merged.append(row)
+    for row in merged:
+        row.sort(key=lambda p: p[1])
+    return merged
+
+
+def _line_from(group: list) -> list[Line]:
+    style_of: dict[int, SpanStyle] = {}
+    visual: list[Char] = []
+    for _, _, _, chars, style, _ in group:
+        for c in chars:
+            style_of[id(c)] = style
+        visual.extend(chars)
+    text = "".join(c.c for c in visual)
+    size = max(p[2] for p in group)
+    logical = repair_line(visual, size) if is_rtl_text(text) else visual
+    spans: list[Span] = []
+    last_style = group[0][4]
+    for c in logical:
+        st = style_of.get(id(c), last_style)
+        last_style = st
+        if spans and spans[-1].style == st:
+            spans[-1].chars.append(c)
+        else:
+            spans.append(Span("", c.bbox, st, [c]))
+    for s in spans:
+        s.text = "".join(c.c for c in s.chars)
+        r = pymupdf.Rect(s.chars[0].bbox)
+        for c in s.chars[1:]:
+            r |= c.bbox
+        s.bbox = tuple(r)
+    spans = [s for s in spans if s.text]
+    if not spans or not "".join(s.text for s in spans).strip():
+        return []
+    box = pymupdf.Rect(spans[0].bbox)
+    for s in spans[1:]:
+        box |= s.bbox
+    return [Line(spans, tuple(box), all(p[5] for p in group), 0)]
+
+
+DOT_GLYPH_SHARE = 0.03  # zero-width "space" glyphs above this share of an RTL page's glyphs are detached dots
+
+NASTALIQ_DOTS_WARNING = (
+    "Nastaliq text layer: this PDF stores letter dots as separate glyphs, so some Urdu letters are read without "
+    "their dots (for example ب/ت/ن/ی, ح/ج/چ, س/ش). The translation may contain mistakes there; please check it."
+)
+
+
+def detached_dot_share(page: pymupdf.Page) -> float:
+    """Share of glyphs that are zero-width glyphs mapped to a space: how Word's Nastaliq fonts store dots."""
+    total = dots = 0
+    for sp in page.get_texttrace():
+        for c in sp["chars"]:
+            total += 1
+            if c[0] == 32 and c[3][2] - c[3][0] < ZERO_SPACE * sp["size"]:
+                dots += 1
+    return dots / total if total else 0.0

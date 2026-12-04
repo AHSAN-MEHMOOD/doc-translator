@@ -130,3 +130,38 @@ def test_stray_control_char_is_stripped_not_unreadable():
 
 def test_control_chars_between_letters_are_unreadable():
     assert unreadable("*O\SKVZLWKRXWDQ\XQLFRGHPDSSLQJ")
+
+
+def _rb(x0, y0, x1, y1):
+    line = Line([_span("x", "Helvetica", x0)], (x0, y0, x1, y1), True, 0)
+    return RawBlock(0, [line])
+
+
+def test_reading_order_single_column_keeps_short_right_aligned_lines_in_place():
+    from doctranslate.pdf.reader import reading_order
+    blocks = [_rb(80, 100, 520, 140), _rb(400, 150, 520, 162), _rb(80, 170, 520, 210)]  # para, heading at right, para
+    assert [b.bbox[1] for b in reading_order(blocks, 595)] == [100, 150, 170]
+
+
+def test_reading_order_two_columns_left_first_or_right_first_for_rtl():
+    from doctranslate.pdf.reader import reading_order
+    blocks = [_rb(50, 100, 280, 200), _rb(310, 100, 550, 200), _rb(50, 210, 280, 300), _rb(310, 210, 550, 300)]
+    assert [(b.bbox[0], b.bbox[1]) for b in reading_order(blocks, 595)] == [(50, 100), (50, 210), (310, 100), (310, 210)]
+    assert [(b.bbox[0], b.bbox[1]) for b in reading_order(blocks, 595, rtl=True)] == [
+        (310, 100), (310, 210), (50, 100), (50, 210)]
+
+
+def test_bold_heading_line_splits_from_following_paragraph():
+    from doctranslate.pdf.group import group_lines
+    bold = SpanStyle("Arial-Bold", 10.0, 0, True, False, False, "sans")
+
+    def line(text, y, style=None):
+        sp = _span(text, "Helvetica", 72)
+        if style:
+            sp = Span(sp.text, sp.bbox, style, sp.chars)
+        sp.chars = [Char(c.c, (c.bbox[0], y - 10, c.bbox[2], y + 2), (c.origin[0], y)) for c in sp.chars]
+        return Line([sp], (72, y - 10, 300, y + 2), True, 0)
+
+    blocks = group_lines([line("Our shared principles", 100, bold), line("The new agenda is guided by", 112),
+                          line("the purposes of the Charter.", 124)], [])
+    assert [len(b.lines) for b in blocks] == [1, 2]

@@ -9,7 +9,10 @@ import pymupdf
 
 from doctranslate.model import Block, BlockStatus, Document
 from doctranslate.pdf.classify import body_size, classify
-from doctranslate.pdf.extract import EncryptedPdfError, Line, page_lines, preflight
+from doctranslate.pdf.extract import (
+    DOT_GLYPH_SHARE, NASTALIQ_DOTS_WARNING, EncryptedPdfError, Line, detached_dot_share, has_rtl_text, page_lines,
+    preflight,
+)
 from doctranslate.pdf.group import RawBlock, align_of, group_lines, line_height_of, to_tagged, unreadable
 from doctranslate.pdf.session import BlockGeo, Box, PdfSession
 
@@ -45,14 +48,15 @@ def _short_rules(page: pymupdf.Page) -> list[Box]:
     return out
 
 
-def reading_order(blocks: list[RawBlock], page_width: float) -> list[RawBlock]:
-    """Top to bottom; between full-width blocks, the left column before the right column."""
+def reading_order(blocks: list[RawBlock], page_width: float, rtl: bool = False) -> list[RawBlock]:
+    """Top to bottom; between full-width blocks, the left column before the right one (right first on
+    right-to-left pages)."""
     mid = page_width / 2
     out: list[RawBlock] = []
     band: list[RawBlock] = []
 
     def flush():
-        out.extend(sorted(band, key=lambda b: (b.bbox[0] >= mid, b.bbox[1])))
+        out.extend(sorted(band, key=lambda b: ((b.bbox[0] >= mid) != rtl, b.bbox[1])))
         band.clear()
 
     for b in sorted(blocks, key=lambda b: (b.bbox[1], b.bbox[0])):
@@ -97,8 +101,11 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
                 session.kept["in_image"] += 1
             else:
                 lines.append(ln)
+        if (has_rtl_text(page) and NASTALIQ_DOTS_WARNING not in session.warnings
+                and detached_dot_share(page) > DOT_GLYPH_SHARE):
+            session.warnings.append(NASTALIQ_DOTS_WARNING)
         cells, table_boxes = _tables(page)
-        pages.append(reading_order(group_lines(lines, cells, page.number), page.rect.width))
+        pages.append(reading_order(group_lines(lines, cells, page.number), page.rect.width, has_rtl_text(page)))
         objects.append(all_images + table_boxes)
         rules.append(_short_rules(page))
 

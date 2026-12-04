@@ -12,7 +12,7 @@
 - A **QA report** written next to the output.
 - The PDF path (M2/M3) will plug into the same Document Model and engine later.
 
-**Tech Stack:** Python 3.12, python-docx, lxml, anthropic SDK (Claude `claude-opus-5-5`), sqlite3 (stdlib), tomllib (stdlib), pytest. The spikes only use PyMuPDF.
+**Tech Stack:** Python 3.12 in a project venv (`.venv`), python-docx, lxml, google-genai SDK (Gemini), sqlite3 (stdlib), tomllib (stdlib), pytest. The spikes only use PyMuPDF.
 
 **Spec:** `docs/superpowers/specs/2026-12-04-document-translator-design.md`
 
@@ -26,15 +26,20 @@
   - atom (non-text item): `<xN/>`
   - protected token: `⟦PN⟧`
   - escape `&`, `<` and `>` in text as `&amp;`, `&lt;` and `&gt;`
-- **LLM defaults:**
-  - model `claude-opus-5-5`, effort `medium`;
-  - structured output via `output_config.format` (json_schema);
-  - server-side refusal fallback: `betas=["server-side-fallback-2026-07-01"]`, `fallbacks="default"`;
-  - check `stop_reason` before reading content.
+- **LLM provider:** Google Gemini, using the `google-genai` SDK.
+  - Default model: `gemini-4-hydrogen`, which Google recommends for new projects. It can be changed with `--model`. The M0 cost probe compares `gemini-4-hydrogen`, `gemini-4-carbon` and `gemini-3.8-flash`.
+  - Default thinking level: `low`.
+  - Calls go through `client.models.generate_content` with `GenerateContentConfig(system_instruction=..., response_mime_type="application/json", response_json_schema=OUTPUT_SCHEMA, max_output_tokens=16000, thinking_config=...)`.
+  - Credentials come from the `GEMINI_API_KEY` env var.
+  - Check `finish_reason` before reading text. Only `STOP` is accepted.
+  - Before writing `GeminiProvider`, confirm in the installed SDK that `types.ThinkingConfig` has a `thinking_level` field. If it lacks one, fall back to `thinking_budget`.
 - **No document text in logs.** Log ids and counts only.
 - **Engine defaults:** batch size 30 blocks, max retries 2, 4 worker threads, 3 context blocks.
 - **PyMuPDF (AGPL)** is only for `spikes/` and is not a dependency of the `doctranslate` package in this plan.
-- **Git:** commit at the end of every task and push to `origin main` (`https://github.com/AHSAN-MEHMOOD/doc-translator.git`).
+- **Git:**
+  - Commit at the end of every task and push to `origin main` (`https://github.com/AHSAN-MEHMOOD/doc-translator.git`).
+  - **No AI or Claude attribution lines in commit messages.**
+  - After each task, stop and get the owner's approval before starting the next one.
 
 ## Review Focus
 
@@ -65,7 +70,7 @@ src/doctranslate/profiles.py        load translation profiles
 src/doctranslate/profiles/*.toml    general, legal, ngo, academic
 src/doctranslate/translate/prompt.py      system prompt + user payload
 src/doctranslate/translate/providers.py   Provider protocol, BatchRequest/BatchResult, FakeProvider
-src/doctranslate/translate/anthropic_provider.py
+src/doctranslate/translate/gemini_provider.py
 src/doctranslate/translate/cache.py       sqlite translation memory
 src/doctranslate/translate/engine.py      TranslationEngine
 src/doctranslate/docx/reader.py     read_docx → (Document, DocxSession)
@@ -108,7 +113,7 @@ tests/helpers/docx_factory.py       builders for test documents
 
   `pyproject.toml`:
   - setuptools, `src` layout;
-  - dependencies `python-docx>=1.1`, `lxml>=5`, `anthropic>=0.125`;
+  - dependencies `python-docx>=1.1`, `lxml>=5`, `google-genai>=3.0`;
   - extras `dev = ["pytest>=8"]` and `spike = ["pymupdf>=1.24"]`;
   - console script `doctranslate = "doctranslate.cli:main"`;
   - `[tool.pytest.ini_options] testpaths=["tests"]`.
@@ -117,7 +122,7 @@ tests/helpers/docx_factory.py       builders for test documents
 
   `README.md`: one paragraph that links to the spec, plus an install line `pip install -e .[dev]`.
 
-  Run `pip install -e .[dev]`. Expected: installs without errors.
+  Create the venv with `python -m venv .venv`, then run `.venv/Scripts/python -m pip install -e .[dev]`. Expected: installs without errors. All later commands use `.venv/Scripts/python -m pytest`.
 
 - [ ] **Step 2: Write failing tests**
 
@@ -223,9 +228,11 @@ git add -A && git commit -m "feat: scaffold package, languages, document model, 
 
   Usage: `python spikes/llm_cost_probe.py --target ur|ar --pages 3`.
 
-  The script uses a built-in sample of English text of about 500 words a page across 3 pages: a legal clause, an NGO paragraph and a table-like list. It translates the sample with `AnthropicProvider` once Task 4 exists. Until then it calls `client.beta.messages.create` with the same parameters as in Global Constraints. It prints the input and output tokens per page and the cost per page at $4 per million input tokens and $20 per million output tokens, then saves the translations to `spikes/output/` for a native reader.
+  Usage: `python spikes/llm_cost_probe.py --target ur|ar --pages 3 --models gemini-4-hydrogen,gemini-4-carbon,gemini-3.8-flash`.
 
-  `spikes/README.md` covers credentials: `ant auth login` or set `ANTHROPIC_API_KEY`.
+  The script uses a built-in sample of English text of about 500 words a page across 3 pages: a legal clause, an NGO paragraph and a table-like list. It calls `client.models.generate_content` with the parameters in Global Constraints. For each model it prints input, output and thinking tokens per page from `response.usage_metadata`, plus the cost per page. The per-million-token prices come from a `--prices` argument so they are never hard-coded. It saves each model's translation to `spikes/output/<model>-<target>.txt` for a native reader to compare.
+
+  `spikes/README.md` covers credentials: set `GEMINI_API_KEY`, which you create in Google AI Studio.
 
 - [ ] **Step 4: Run it if credentials are available.** Expected: the script prints a per-page cost. If credentials are unavailable, it prints "no credentials" and exits with code 0. Record the numbers in `spikes/README.md` under "Results" when run.
 
@@ -310,10 +317,10 @@ def test_user_payload_is_json_with_items():
 
 ---
 
-### Task 4: Providers (protocol, fake, Anthropic)
+### Task 4: Providers (protocol, fake, Gemini)
 
 **Files:**
-- Create: `src/doctranslate/translate/providers.py`, `src/doctranslate/translate/anthropic_provider.py`
+- Create: `src/doctranslate/translate/providers.py`, `src/doctranslate/translate/gemini_provider.py`
 - Test: `tests/test_providers.py`
 
 **Interfaces:**
@@ -329,8 +336,8 @@ def test_user_payload_is_json_with_items():
     - For each item, it maps a–z/A–Z text outside tags and tokens to the target script if `target.rtl`. Use the fixed mapping `"abcdefghijklmnopqrstuvwxyz"` → `"ابپتٹثجچحخدڈذرڑزژسشصضطظعغف"`. Otherwise it uppercases.
     - It omits the ids in `fail_ids` and strips tags from the ids in `drop_tags_ids`.
     - `name="fake"`, `model="fake"`.
-  - `anthropic_provider.AnthropicProvider(model: str = "claude-opus-5-5", effort: str = "medium", client=None)`.
-  - `anthropic_provider.OUTPUT_SCHEMA`: `{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":False}}},"required":["translations"],"additionalProperties":False}`.
+  - `gemini_provider.GeminiProvider(model: str = "gemini-4-hydrogen", thinking_level: str = "low", client=None)`. `name` is `"gemini"`.
+  - `gemini_provider.OUTPUT_SCHEMA`: `{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":False}}},"required":["translations"],"additionalProperties":False}`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -340,37 +347,40 @@ def test_fake_provider_rtl_maps_letters_and_keeps_tags():
     out = FakeProvider(get_language("ur")).translate_batch(req).translations["b1"]
     assert "<g1>" in out and "</g1>" in out and "⟦P0⟧" in out and RTL_CHAR_RE.search(out) and "hi" not in out
 def test_fake_provider_fail_ids_are_omitted(): ...  # translations lacks the id
-def test_anthropic_provider_sends_schema_effort_fallbacks_and_parses():
+def test_gemini_provider_sends_schema_system_and_parses():
     client = MagicMock()
-    client.beta.messages.create.return_value = SimpleNamespace(
-        stop_reason="end_turn",
-        content=[SimpleNamespace(type="text", text='{"translations":[{"id":"b1","text":"سلام"}]}')],
-        usage=SimpleNamespace(input_tokens=10, output_tokens=5))
-    r = AnthropicProvider(client=client).translate_batch(BatchRequest("sys", "{}", ["b1"]))
-    kw = client.beta.messages.create.call_args.kwargs
-    assert kw["model"] == "claude-opus-5-5" and kw["fallbacks"] == "default"
-    assert kw["betas"] == ["server-side-fallback-2026-07-01"]
-    assert kw["output_config"] == {"effort": "medium", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}}
-    assert r.translations == {"b1": "سلام"} and r.input_tokens == 10
-def test_anthropic_provider_refusal_and_max_tokens_raise_provider_error(): ...  # stop_reason "refusal" / "max_tokens" → ProviderError
+    client.models.generate_content.return_value = SimpleNamespace(
+        text='{"translations":[{"id":"b1","text":"سلام"}]}',
+        candidates=[SimpleNamespace(finish_reason=types.FinishReason.STOP)],
+        usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=5, thoughts_token_count=2))
+    r = GeminiProvider(client=client).translate_batch(BatchRequest("sys", "{}", ["b1"]))
+    kw = client.models.generate_content.call_args.kwargs
+    assert kw["model"] == "gemini-4-hydrogen" and kw["contents"] == "{}"
+    cfg = kw["config"]
+    assert cfg.system_instruction == "sys" and cfg.response_mime_type == "application/json"
+    assert cfg.response_json_schema == OUTPUT_SCHEMA
+    assert r.translations == {"b1": "سلام"} and r.input_tokens == 10 and r.output_tokens == 7   # output includes thinking tokens
+def test_gemini_provider_non_stop_finish_raises_provider_error(): ...   # finish_reason MAX_TOKENS / SAFETY → ProviderError
+def test_gemini_provider_api_error_raises_provider_error_without_text(): ...  # client raises google.genai.errors.APIError → ProviderError whose message has no request text
 ```
 
 - [ ] **Step 2: Run the tests to make sure they fail.** Expected: FAIL.
 
 - [ ] **Step 3: Implement**
 
-  `AnthropicProvider.translate_batch` calls `client.beta.messages.create(model=..., max_tokens=16000, system=req.system, messages=[{"role":"user","content":req.user}], output_config={...}, betas=[...], fallbacks="default")`.
+  `GeminiProvider.translate_batch` calls `client.models.generate_content(model=..., contents=req.user, config=types.GenerateContentConfig(...))` with the config fields in Global Constraints.
 
-  The client defaults to `anthropic.Anthropic()`, which picks up `ant auth login` or `ANTHROPIC_API_KEY`.
+  The client defaults to `genai.Client()`, which reads `GEMINI_API_KEY`.
 
   Error handling:
-  - Catch `anthropic.RateLimitError`, then `anthropic.APIStatusError`, then `anthropic.APIConnectionError`, in that order. Re-raise each as `ProviderError` with the class name only, never the request text.
-  - `stop_reason` of `refusal` or `max_tokens` raises `ProviderError`.
-  - Read the first `text` block with `json.loads`. Duplicate ids: keep the first.
+  - Catch `google.genai.errors.APIError` and re-raise it as `ProviderError` with its status code only, never the request text.
+  - A `finish_reason` other than `STOP` raises `ProviderError`.
+  - Parse `response.text` with `json.loads`. Duplicate ids: keep the first.
+  - Token counts: `input_tokens` is `prompt_token_count`. `output_tokens` is `candidates_token_count` plus `thoughts_token_count`, with None treated as 0.
 
 - [ ] **Step 4: Run the tests to make sure they pass.** Expected: PASS.
 
-- [ ] **Step 5: Commit and push**: `feat: provider protocol, fake provider, Anthropic provider`.
+- [ ] **Step 5: Commit and push**: `feat: provider protocol, fake provider, Gemini provider`.
 
 ---
 
@@ -683,9 +693,9 @@ def test_cli_unknown_language_exit_code_2(tmp_path, capsys): ...
   - `--target` (required);
   - `--profile` (default `general`);
   - `--glossary PATH`;
-  - `--provider anthropic|fake` (default `anthropic`);
-  - `--model` (default `claude-opus-5-5`);
-  - `--effort` (default `medium`);
+  - `--provider gemini|fake` (default `gemini`);
+  - `--model` (default `gemini-4-hydrogen`);
+  - `--thinking` (default `low`);
   - `--cache` (default `~/.cache/doctranslate/tm.sqlite`; the parent directory is created).
 
   Run flow: read → engine → write → QA, then write `OUTPUT + ".qa.json"`.
@@ -697,7 +707,7 @@ def test_cli_unknown_language_exit_code_2(tmp_path, capsys): ...
   - 2 for usage errors: PDF input, unknown language or profile, missing file;
   - 1 for unexpected errors, with the message only and no document text.
 
-  README usage: a `pip install -e .`, `ant auth login` (or `ANTHROPIC_API_KEY`) and example command block, plus what the QA file contains.
+  README usage: setting up the venv, setting `GEMINI_API_KEY`, an example command block, and what the QA file contains.
 
 - [ ] **Step 4: Run all tests.** Run `pytest -v`. Expected: all PASS.
 

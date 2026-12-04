@@ -4,7 +4,9 @@ Every w:p in the main document, headers, footers, footnotes and endnotes becomes
 nested tables, content controls and text boxes included). Inside a paragraph:
   - text runs with identical formatting are merged; the most-used formatting is the untagged base,
     other formatting becomes <gN>...</gN> groups (hyperlinks are part of the formatting signature);
-  - non-text items (tabs, breaks, images, footnote marks, whole fields, inline content controls)
+  - inline content controls (w:sdt) holding plain runs are wrappers like hyperlinks: their text is
+    translated and the control (its w:sdtPr) is rebuilt around it;
+  - non-text items (tabs, breaks, images, footnote marks, whole fields, complex content controls)
     become <xN/> atoms. Atoms keep the ORIGINAL XML nodes so the writer moves them, never copies:
     a text box's inner paragraphs therefore stay the same elements the reader registered.
 """
@@ -27,13 +29,13 @@ MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fall
 _NOTE_SKIP_TYPES = {"separator", "continuationSeparator", "continuationNotice"}
 _RUN_IGNORED = {qn("w:rPr"), qn("w:lastRenderedPageBreak")}
 _FLATTEN = {qn("w:smartTag"), qn("w:ins"), qn("w:customXml")}
-_WHOLE_ATOM = {qn("w:fldSimple"), qn("w:sdt")}
+_WHOLE_ATOM = {qn("w:fldSimple")}
 
 
 @dataclass
 class RunGroup:
     rpr: etree._Element | None
-    hyperlink: etree._Element | None  # childless copy of the w:hyperlink (attributes only)
+    hyperlink: etree._Element | None  # wrapper template: attribute-only w:hyperlink, or w:sdt with sdtPr
 
 
 @dataclass
@@ -72,14 +74,41 @@ def _clean_rpr(rpr: etree._Element | None) -> etree._Element | None:
     return c
 
 
+def wrapper_key(wrapper: etree._Element | None):
+    """Identity of a wrapper template: consecutive nodes with the same key share one wrapper."""
+    if wrapper is None:
+        return None
+    if wrapper.tag == qn("w:sdt"):
+        return "sdt", etree.tostring(wrapper)
+    return tuple(sorted(wrapper.attrib.items()))
+
+
 def _signature(rpr: etree._Element | None, hyperlink: etree._Element | None) -> tuple:
     rpr_key = etree.tostring(rpr) if rpr is not None else b""
-    link_key = tuple(sorted(hyperlink.attrib.items())) if hyperlink is not None else None
-    return rpr_key, link_key
+    return rpr_key, wrapper_key(hyperlink)
 
 
 def _link_copy(hl: etree._Element | None) -> etree._Element | None:
     return None if hl is None else etree.Element(hl.tag, attrib=dict(hl.attrib), nsmap=hl.nsmap)
+
+
+def _plain_sdt_content(sdt: etree._Element) -> etree._Element | None:
+    """The w:sdtContent of an inline content control holding only plain runs (no fields), else None."""
+    content = sdt.find(qn("w:sdtContent"))
+    if content is None or content.find(f".//{qn('w:fldChar')}") is not None:
+        return None
+    if any(child.tag != qn("w:r") and child.tag not in _FLATTEN for child in content):
+        return None
+    return content
+
+
+def _sdt_template(sdt: etree._Element) -> etree._Element:
+    tpl = etree.Element(sdt.tag, attrib=dict(sdt.attrib), nsmap=sdt.nsmap)
+    for child in sdt:
+        if child.tag != qn("w:sdtContent"):
+            tpl.append(copy.deepcopy(child))
+    etree.SubElement(tpl, qn("w:sdtContent"))
+    return tpl
 
 
 # ---------------------------------------------------------------- paragraph walk
@@ -151,7 +180,11 @@ def _walk(p: etree._Element, warnings: set[str]) -> tuple[list[_Piece], list[etr
                 warnings.add("tracked changes present: output accepts insertions")
             for run, hl in runs_of(node, None):
                 handle_run(run, hl)
-        elif tag in _WHOLE_ATOM:
+        elif tag == qn("w:sdt") and not field_depth and (sdt_content := _plain_sdt_content(node)) is not None:
+            content.append(node)
+            for run, hl in runs_of(sdt_content, _sdt_template(node)):
+                handle_run(run, hl)
+        elif tag in _WHOLE_ATOM or tag == qn("w:sdt"):
             content.append(node)
             pieces.append(_Piece(None, AtomSpec([node], False, None, None), None, None))
         elif tag in (qn("w:del"), qn("w:moveFrom"), qn("w:moveTo")):

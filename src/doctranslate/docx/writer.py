@@ -13,7 +13,7 @@ from docx.oxml.ns import qn
 from lxml import etree
 
 from doctranslate.docx.direction import apply_direction
-from doctranslate.docx.reader import DocxSession, ParagraphHandle, RunGroup
+from doctranslate.docx.reader import DocxSession, ParagraphHandle, RunGroup, wrapper_key
 from doctranslate.inline import Atom, parse
 from doctranslate.languages import get_language
 from doctranslate.model import BlockStatus, Document
@@ -31,8 +31,11 @@ def _text_run(group: RunGroup, text: str) -> etree._Element:
     return run
 
 
-def _link_key(hl: etree._Element | None):
-    return None if hl is None else tuple(sorted(hl.attrib.items()))
+def _new_wrapper(template: etree._Element) -> tuple[etree._Element, etree._Element]:
+    """A fresh wrapper from its template, and the element its runs go into."""
+    wrapper = copy.deepcopy(template)
+    inner = wrapper.find(qn("w:sdtContent")) if wrapper.tag == qn("w:sdt") else None
+    return wrapper, (wrapper if inner is None else inner)
 
 
 def rebuild_paragraph(h: ParagraphHandle, target: str) -> None:
@@ -56,18 +59,18 @@ def rebuild_paragraph(h: ParagraphHandle, target: str) -> None:
             group = h.groups[0 if chunk.group is None else chunk.group]
             built.append((_text_run(group, chunk.text), group.hyperlink))
 
-    # wrap consecutive nodes that share a hyperlink
+    # wrap consecutive nodes that share a wrapper (hyperlink or content control)
     final: list[etree._Element] = []
     current_key, wrapper = None, None
     for node, hl in built:
-        key = _link_key(hl)
+        key = wrapper_key(hl)
         if key is None:
             final.append(node)
             current_key, wrapper = None, None
             continue
         if key != current_key:
-            wrapper = etree.Element(hl.tag, attrib=dict(hl.attrib))
-            final.append(wrapper)
+            outer, wrapper = _new_wrapper(hl)
+            final.append(outer)
             current_key = key
         wrapper.append(node)
 

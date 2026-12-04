@@ -135,3 +135,46 @@ def test_writer_escaped_text_is_written_literally(tmp_path):
     out = tmp_path / "out.docx"
     write_docx(doc, s, out)
     assert any(p.text == "A < B & C" for p in docx.Document(out).paragraphs)
+
+
+def _sdt_doc(tmp_path, inner_runs):
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    d = docx.Document()
+    d.element.body.insert(0, parse_xml(
+        f'<w:p {nsdecls("w")}><w:r><w:t xml:space="preserve">Signed by </w:t></w:r>'
+        '<w:sdt><w:sdtPr><w:alias w:val="Author"/><w:id w:val="42"/></w:sdtPr>'
+        f'<w:sdtContent>{inner_runs}</w:sdtContent></w:sdt>'
+        '<w:r><w:t xml:space="preserve"> on behalf of the board.</w:t></w:r></w:p>'
+    ))
+    path = tmp_path / "sdt.docx"
+    d.save(path)
+    return path
+
+
+def test_inline_content_control_text_is_translatable_and_control_is_kept(tmp_path):
+    path = _sdt_doc(tmp_path, '<w:r><w:t>the programme team</w:t></w:r>')
+    doc, s = read_docx(path, "en", "ur")
+    b = _block(doc, "Signed by")
+    assert "the programme team" in plain_text(b.source)
+    g = re.search(r"<g(\d+)>the programme team</g\1>", b.source).group(1)
+    _set(b, f"SIGNED BY <g{g}>THE TEAM</g{g}> FOR THE BOARD.")
+    out = tmp_path / "out.docx"
+    write_docx(doc, s, out)
+    body = docx.Document(out).element.body
+    sdts = list(body.iter(qn("w:sdt")))
+    assert len(sdts) == 1
+    assert sdts[0].find(f"{qn('w:sdtPr')}/{qn('w:id')}").get(qn("w:val")) == "42"
+    content = sdts[0].find(qn("w:sdtContent"))
+    assert "".join(t.text for t in content.iter(qn("w:t"))) == "THE TEAM"
+    assert "the programme team" not in _all_text(out)
+
+
+def test_inline_content_control_with_field_stays_one_atom(tmp_path):
+    runs = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> DATE </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1 May</w:t></w:r>'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+    doc, s = read_docx(_sdt_doc(tmp_path, runs), "en", "ur")
+    b = _block(doc, "Signed by")
+    assert "1 May" not in plain_text(b.source) and re.search(r"<x\d+/>", b.source)

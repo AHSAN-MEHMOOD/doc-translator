@@ -86,6 +86,24 @@ SCHEMA = {
 LANG_NAMES = {"ur": "Urdu", "ar": "Arabic"}
 
 
+def load_dotenv(path: Path = Path(".env")) -> None:
+    """Minimal .env reader: KEY=value lines; existing environment variables win."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, _, value = line.partition("=")
+            value = value.strip().strip('"').strip("'")
+            if value:
+                os.environ.setdefault(key.strip(), value)
+
+
+# USD per 1M tokens (input, output). Sources: Google pricing pages, checked 2026-12-04.
+# gemini-3.8-flash is an introductory price valid through 2026-12-31. gemini-4-hydrogen: price not found.
+DEFAULT_PRICES = "gemini-4-carbon=4:20,gemini-3.8-flash=0.75:3.75"
+
+
 def parse_prices(spec: str) -> dict[str, tuple[float, float]]:
     out = {}
     for part in filter(None, spec.split(",")):
@@ -100,12 +118,13 @@ def main() -> int:
     ap.add_argument("--target", choices=sorted(LANG_NAMES), default="ur")
     ap.add_argument("--pages", type=int, default=3)
     ap.add_argument("--models", default="gemini-4-hydrogen,gemini-4-carbon,gemini-3.8-flash")
-    ap.add_argument("--prices", default="", help="model=IN:OUT,... in USD per 1M tokens")
+    ap.add_argument("--prices", default=DEFAULT_PRICES, help="model=IN:OUT,... in USD per 1M tokens")
     ap.add_argument("--thinking", default="low")
     args = ap.parse_args()
 
+    load_dotenv()
     if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")):
-        print("no credentials: set GEMINI_API_KEY (create one in Google AI Studio) and re-run")
+        print("no credentials: put GEMINI_API_KEY=... in .env (create a key in Google AI Studio) and re-run")
         return 0
 
     from google import genai

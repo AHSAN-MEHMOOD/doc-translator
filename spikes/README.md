@@ -52,17 +52,23 @@ done
 4. Name a Latin font explicitly for mixed text, so the output doesn't depend on MuPDF's fallback.
 5. Still to check: right alignment when a paragraph starts with a neutral character such as "•" (case 10).
 
+**Owner review (2026-12-04):** the Urdu rendering looks good, with correct shaping and order. The choice between Nastaliq and Naskh for PDF is still open.
+
 ## 2. LLM cost per page: `llm_cost_probe.py`
 
-Needs `GEMINI_API_KEY`, created in [Google AI Studio](https://aistudio.google.com/apikey). PowerShell: `$env:GEMINI_API_KEY="..."`.
+Needs a Gemini API key, created in [Google AI Studio](https://aistudio.google.com/apikey). Paste it into `.env` in the repo root as `GEMINI_API_KEY=...`. That file is git-ignored; `.env.example` shows the format.
 
 ```bash
-.venv/Scripts/python spikes/llm_cost_probe.py --target ur --pages 3 \
-  --models gemini-4-hydrogen,gemini-4-carbon,gemini-3.8-flash \
-  --prices gemini-4-carbon=4:20,gemini-4-hydrogen=IN:OUT,gemini-3.8-flash=IN:OUT
+.venv/Scripts/python spikes/llm_cost_probe.py --target ur
+.venv/Scripts/python spikes/llm_cost_probe.py --target ar
 ```
 
-Take the `IN:OUT` prices (USD per 1M tokens) from the Gemini pricing page. The script prints tokens and cost per page for each model, and saves each model's translation to `spikes/output/<model>-<target>.txt` for a native reader to compare. Run it again with `--target ar`.
+Built-in prices (USD per 1M tokens, checked 2026-12-04):
+- `gemini-4-carbon`: $4 input / $20 output;
+- `gemini-3.8-flash`: $0.75 input / $3.75 output (introductory price until 2026-12-31);
+- `gemini-4-hydrogen`: price not found. Pass `--prices gemini-4-hydrogen=IN:OUT` from the [pricing page](https://ai.google.dev/gemini-api/docs/pricing), or read its token counts.
+
+The script prints tokens and cost per page for each model, and saves each translation to `spikes/output/<model>-<target>.txt` for a native reader to compare.
 
 ### Results
 

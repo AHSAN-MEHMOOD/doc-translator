@@ -27,7 +27,7 @@
   - protected token: `⟦PN⟧`
   - escape `&`, `<` and `>` in text as `&amp;`, `&lt;` and `&gt;`
 - **LLM provider:** Google Gemini, using the `google-genai` SDK.
-  - Default model: `gemini-4-hydrogen`, which Google recommends for new projects. It can be changed with `--model`. The M0 cost probe compares `gemini-4-hydrogen`, `gemini-4-carbon` and `gemini-3.8-flash`.
+  - Default model: `gemini-3.8-flash` (owner decision after the M0 cost probe: about $0.005 per page, good Urdu and Arabic). It can be changed with `--model`.
   - Default thinking level: `low`.
   - Calls go through `client.models.generate_content` with `GenerateContentConfig(system_instruction=..., response_mime_type="application/json", response_json_schema=OUTPUT_SCHEMA, max_output_tokens=16000, thinking_config=...)`.
   - Credentials come from the `GEMINI_API_KEY` env var.
@@ -336,7 +336,7 @@ def test_user_payload_is_json_with_items():
     - For each item, it maps a–z/A–Z text outside tags and tokens to the target script if `target.rtl`. Use the fixed mapping `"abcdefghijklmnopqrstuvwxyz"` → `"ابپتٹثجچحخدڈذرڑزژسشصضطظعغف"`. Otherwise it uppercases.
     - It omits the ids in `fail_ids` and strips tags from the ids in `drop_tags_ids`.
     - `name="fake"`, `model="fake"`.
-  - `gemini_provider.GeminiProvider(model: str = "gemini-4-hydrogen", thinking_level: str = "low", client=None)`. `name` is `"gemini"`.
+  - `gemini_provider.GeminiProvider(model: str = "gemini-3.8-flash", thinking_level: str = "low", client=None)`. `name` is `"gemini"`.
   - `gemini_provider.OUTPUT_SCHEMA`: `{"type":"object","properties":{"translations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":False}}},"required":["translations"],"additionalProperties":False}`.
 
 - [ ] **Step 1: Write failing tests**
@@ -355,7 +355,7 @@ def test_gemini_provider_sends_schema_system_and_parses():
         usage_metadata=SimpleNamespace(prompt_token_count=10, candidates_token_count=5, thoughts_token_count=2))
     r = GeminiProvider(client=client).translate_batch(BatchRequest("sys", "{}", ["b1"]))
     kw = client.models.generate_content.call_args.kwargs
-    assert kw["model"] == "gemini-4-hydrogen" and kw["contents"] == "{}"
+    assert kw["model"] == "gemini-3.8-flash" and kw["contents"] == "{}"
     cfg = kw["config"]
     assert cfg.system_instruction == "sys" and cfg.response_mime_type == "application/json"
     assert cfg.response_json_schema == OUTPUT_SCHEMA
@@ -694,7 +694,7 @@ def test_cli_unknown_language_exit_code_2(tmp_path, capsys): ...
   - `--profile` (default `general`);
   - `--glossary PATH`;
   - `--provider gemini|fake` (default `gemini`);
-  - `--model` (default `gemini-4-hydrogen`);
+  - `--model` (default `gemini-3.8-flash`);
   - `--thinking` (default `low`);
   - `--cache` (default `~/.cache/doctranslate/tm.sqlite`; the parent directory is created).
 

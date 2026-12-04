@@ -70,6 +70,15 @@ Built-in prices (USD per 1M tokens, checked 2026-12-04):
 
 The script prints tokens and cost per page for each model, and saves each translation to `spikes/output/<model>-<target>.txt` for a native reader to compare.
 
-### Results
+### Results (2026-12-04, thinking level `low`, 3 sample pages of about 200 words each)
 
-Not run yet: needs the owner's API key.
+| Model | Time | Tokens per page (input / output / thinking) | Cost per sample page | Protected items kept |
+|---|---|---|---|---|
+| `gemini-3.8-flash`, en→ur | 13.9 s | 337 / 465 / 0 | **$0.0020** | All: name, URL, email, numbers |
+| `gemini-3.8-flash`, en→ar | 8.3 s | 337 / 461 / 0 | **$0.0020** | All |
+| `gemini-4-carbon`, en→ur | 27.8 s | 420 / 511 / 0 | $0.0119 | All |
+| `gemini-4-hydrogen`, en→ur | 18.3 s | 421 / 513 / **956** | price unknown | All |
+
+A real page holds about 500 words, roughly 2.5 times a sample page. So Flash costs about **$0.005 per real page, or $5 per 1,000 pages**, plus our prompt overhead. Hydrogen spends about twice its output in thinking tokens even at `low`.
+
+**Decision (owner, 2026-12-04):** `gemini-3.8-flash` is the default model, changeable with `--model`. Translations are in `spikes/output/` for further native review.

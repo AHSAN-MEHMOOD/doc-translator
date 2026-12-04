@@ -147,7 +147,7 @@ Every parser produces it and every writer consumes it. Neither the translation e
   - A failure triggers a retry with the error message, up to N times, and is then flagged in the QA report.
 - **Cache / translation memory:** the same source string in the same language pair and profile returns the cached result. This catches repeated headers and footers for free.
 - **Provider abstraction:** one interface with adapters, so we can switch or mix LLM vendors and models by language and cost.
-- **Default provider: Google Gemini** (owner decision, 2026-12-04: strong multilingual translation). The Milestone 0 test picks the Gemini model by cost and quality.
+- **Default provider: Google Gemini** (owner decision, 2026-12-04: strong multilingual translation). Model after the Milestone 0 test: `gemini-3.8-flash` (about $0.005 per page), changeable.
 - **Confidentiality:** use only API tiers that do not train on our data, delete documents after a retention window (default 24h, configurable for paid tiers), and keep no document text in logs.
 
 ### 7.4 DOCX parser and writer

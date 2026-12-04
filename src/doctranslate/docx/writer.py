@@ -12,8 +12,10 @@ from pathlib import Path
 from docx.oxml.ns import qn
 from lxml import etree
 
+from doctranslate.docx.direction import apply_direction
 from doctranslate.docx.reader import DocxSession, ParagraphHandle, RunGroup
 from doctranslate.inline import Atom, parse
+from doctranslate.languages import get_language
 from doctranslate.model import BlockStatus, Document
 
 _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -80,6 +82,7 @@ def write_docx(doc: Document, session: DocxSession, out_path: Path) -> None:
     for block in doc.blocks:
         if block.status == BlockStatus.TRANSLATED and block.target is not None:
             rebuild_paragraph(session.handles[block.id], block.target)
+    apply_direction(doc, session, get_language(doc.source_lang), get_language(doc.target_lang))
     for part, root in session.raw_parts:
         part._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
     session.docx.save(str(out_path))

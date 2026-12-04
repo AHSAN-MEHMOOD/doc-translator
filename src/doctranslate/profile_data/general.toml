@@ -1,0 +1,6 @@
+name = "general"
+instructions = """
+Style: natural, fluent and faithful. Keep the tone and register of the original (formal stays formal,
+friendly stays friendly). Do not add, drop or summarise information. Keep headings short and clear.
+Keep numbers, dates and units accurate; use the target language's usual punctuation.
+"""

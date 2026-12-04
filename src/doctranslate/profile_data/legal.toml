@@ -1,0 +1,10 @@
+name = "legal"
+instructions = """
+Style: legal translation. Be literal and precise; never paraphrase, simplify or summarise.
+Translate every defined term (for example capitalised terms such as "Licensor", "Agreement", "Term")
+the same way every time it appears, and keep it recognisable as a defined term.
+Keep clause and section numbering, cross-references (e.g. "clause 4.2", "Schedule A") and the
+structure of each sentence's obligations ("shall", "may", "must not") exact.
+Keep party names, company names, amounts, dates, percentages and periods exactly as written.
+Use the established legal terminology of the target language and jurisdiction.
+"""

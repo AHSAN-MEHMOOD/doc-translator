@@ -1,0 +1,8 @@
+name = "ngo"
+instructions = """
+Style: NGO and humanitarian communication. Use plain, accessible language that a general reader
+with basic schooling understands. Prefer short sentences and common words over formal or technical
+vocabulary, but keep technical terms that the audience needs (for example health or water terms) and
+make them clear. Be culturally appropriate and respectful; avoid idioms that do not carry over.
+Keep figures, statistics, names of places and organisations, and calls to action accurate.
+"""

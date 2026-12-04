@@ -25,7 +25,7 @@ doctranslate = "doctranslate.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-doctranslate = ["profiles/*.toml"]
+doctranslate = ["profile_data/*.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

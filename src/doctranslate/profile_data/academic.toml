@@ -1,0 +1,8 @@
+name = "academic"
+instructions = """
+Style: academic and scientific. Use a formal register and the standard technical terminology of the
+field in the target language; where no established term exists, keep the original term.
+Never change citations (e.g. "[12]", "(Smith et al., 2021)"), equations, variable names, symbols,
+units, code or reference-list entries. Keep figure and table labels ("Figure 3", "Table 2") consistent.
+Preserve hedging and precision ("may", "suggests", "significantly") exactly.
+"""

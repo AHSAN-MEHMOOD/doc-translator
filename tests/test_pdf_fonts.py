@@ -16,6 +16,8 @@ def test_family_for_matches_original_font():
     assert family_for("Helvetica", 0) == "sans"
     assert family_for("ABCDEE+Calibri", 0) == "sans"
     assert family_for("XYZ+Unknown", 4) == "serif"  # PyMuPDF flag bit 2 = serifed
+    assert family_for("NotoSans-Regular", 4) == "sans"  # a "Sans" name beats the serif flag
+    assert family_for("ArialMT", 4) == "sans"
 
 
 def test_bundled_fonts_render_latin_extended():

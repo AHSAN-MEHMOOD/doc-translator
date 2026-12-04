@@ -1,0 +1,132 @@
+import re
+
+import pytest
+
+from doctranslate.inline import plain_text
+from doctranslate.model import BlockStatus
+from doctranslate.pdf.extract import EncryptedPdfError, ScannedPdfError
+from doctranslate.pdf.reader import read_pdf
+from tests.helpers.pdf_factory import (
+    encrypted_pdf, ocr_layer_pdf, scanned_pdf, simple_pdf, special_pdf, table_pdf, tight_pdf, two_column_pdf,
+    unmapped_pdf, outlined_pdf, background_pdf, sidebar_pdf,
+)
+from doctranslate.pdf.extract import Char, Line, Span
+from doctranslate.pdf.group import RawBlock, to_tagged, unreadable
+from doctranslate.pdf.session import SpanStyle
+
+
+def test_reader_one_block_per_paragraph(tmp_path):
+    doc, s = read_pdf(simple_pdf(tmp_path), "en", "fr")
+    texts = [plain_text(b.source) for b in doc.blocks]
+    assert len(doc.blocks) == 6  # heading, 2 paragraphs, 3 list items
+    assert all("\n" not in t for t in texts)
+    assert texts[0] == "Introduction" and texts[1].startswith("This report") and texts[1].endswith("learned.")
+    assert doc.format == "pdf" and set(s.geo) == {b.id for b in doc.blocks}
+
+
+def test_reader_tags_bold_link_and_superscript(tmp_path):
+    doc, s = read_pdf(simple_pdf(tmp_path), "en", "fr")
+    linked = next(b for b in doc.blocks if any(st.link for st in s.geo[b.id].groups.values()))
+    assert re.search(r"<g\d+>our website</g\d+>", linked.source)
+    assert any(st.link == "https://example.org/results" for st in s.geo[linked.id].groups.values())
+    assert any(st.superscript for st in s.geo[linked.id].groups.values())
+    assert s.geo[doc.blocks[0].id].base.bold and s.geo[doc.blocks[0].id].base.size == 18
+
+
+def test_reader_expands_ligatures(tmp_path):
+    doc, _ = read_pdf(simple_pdf(tmp_path), "en", "fr")
+    assert "The final figures" in plain_text(doc.blocks[2].source)
+
+
+def test_reader_dehyphenates_and_keeps_columns_apart(tmp_path):
+    doc, s = read_pdf(two_column_pdf(tmp_path), "en", "fr")
+    assert any("difficult, especially for terminology consistency" in plain_text(b.source) for b in doc.blocks)
+    assert all(s.geo[b.id].box[2] < 300 or s.geo[b.id].box[0] > 300 for b in doc.blocks)
+    assert len(doc.blocks) == 4
+    # reading order: the left column first
+    assert [s.geo[b.id].box[0] < 300 for b in doc.blocks] == [True, True, False, False]
+
+
+def test_reader_table_cells_are_separate_blocks(tmp_path):
+    doc, _ = read_pdf(table_pdf(tmp_path), "en", "fr")
+    assert sorted(plain_text(b.source) for b in doc.blocks) == sorted(
+        f"Row {r} column {c}" for r in range(1, 4) for c in range(1, 4))
+
+
+def test_reader_splits_on_font_size_change(tmp_path):
+    doc, _ = read_pdf(tight_pdf(tmp_path), "en", "fr")
+    assert [plain_text(b.source) for b in doc.blocks] == [
+        "First paragraph line one with words First paragraph line two with words",
+        "Second paragraph stays exactly as it was Second paragraph second line",
+    ]
+
+
+def test_reader_keeps_rotated_and_in_image_text(tmp_path):
+    doc, s = read_pdf(special_pdf(tmp_path), "en", "fr")
+    assert s.kept == {"rotated": 1, "in_image": 1}
+    assert [plain_text(b.source) for b in doc.blocks] == ["This ordinary paragraph is translated as usual by the tool."]
+
+
+def test_preflight_refuses_scanned(tmp_path):
+    with pytest.raises(ScannedPdfError):
+        read_pdf(scanned_pdf(tmp_path), "en", "fr")
+
+
+def test_preflight_treats_invisible_text_layer_as_scanned(tmp_path):
+    with pytest.raises(ScannedPdfError):
+        read_pdf(ocr_layer_pdf(tmp_path), "en", "fr")
+
+
+def test_reader_refuses_encrypted(tmp_path):
+    with pytest.raises(EncryptedPdfError):
+        read_pdf(encrypted_pdf(tmp_path), "en", "fr")
+
+
+def test_reader_marks_unmapped_glyph_blocks_failed(tmp_path):
+    doc, _ = read_pdf(unmapped_pdf(tmp_path), "en", "fr")
+    assert [b.status for b in doc.blocks] == [BlockStatus.PENDING, BlockStatus.FAILED]
+    assert doc.blocks[1].error == "unreadable source text"
+
+
+def test_preflight_refuses_outlined_text(tmp_path):
+    with pytest.raises(ScannedPdfError):
+        read_pdf(outlined_pdf(tmp_path), "ur", "en")
+
+
+def test_reader_translates_text_over_background_image(tmp_path):
+    doc, s = read_pdf(background_pdf(tmp_path), "en", "fr")
+    assert len(doc.blocks) == 1 and s.kept == {"rotated": 0, "in_image": 0}
+
+
+def _span(text, font, x):
+    st = SpanStyle(font, 10.0, 0, False, False, False, "sans")
+    chars = [Char(c, (x + 5 * i, 90, x + 5 * i + 5, 102), (x + 5 * i, 100)) for i, c in enumerate(text)]
+    return Span(text, (x, 90, x + 5 * len(text), 102), st, chars)
+
+
+def test_symbol_font_control_glyphs_stay_out_of_text():
+    line = Line([_span("", "YCQRWY+Dingbats", 72), _span(" Partial", "Helvetica", 80)], (72, 90, 120, 102), True, 0)
+    tagged, _, _, rects = to_tagged(RawBlock(0, [line]))
+    assert tagged == "Partial"
+    assert all(r[0] >= 80 for r in rects)  # the check mark is not erased
+
+
+def test_reader_translates_story_on_picture_panel(tmp_path):
+    doc, s = read_pdf(sidebar_pdf(tmp_path), "en", "fr")
+    assert s.kept["in_image"] == 0 and any("sidebar" in plain_text(b.source) for b in doc.blocks)
+
+
+def test_symbol_glyph_does_not_make_block_unreadable():
+    line = Line([_span("", "YCQRWY+Dingbats", 72), _span(" Partial", "Helvetica", 80)], (72, 90, 120, 102), True, 0)
+    assert not unreadable(RawBlock(0, [line]).text)
+
+
+def test_stray_control_char_is_stripped_not_unreadable():
+    line = Line([_span("FOREWORD", "Futura-Bold", 72)], (72, 90, 130, 102), True, 0)
+    rb = RawBlock(0, [line])
+    assert not unreadable(rb.text)
+    assert to_tagged(rb)[0] == "FOREWORD"
+
+
+def test_control_chars_between_letters_are_unreadable():
+    assert unreadable("*O\SKVZLWKRXWDQ\XQLFRGHPDSSLQJ")

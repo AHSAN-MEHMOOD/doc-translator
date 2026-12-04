@@ -208,3 +208,37 @@ def unmapped_pdf(tmp_path: Path) -> Path:
                     dxref = int(val.strip("[]").split()[0])
                     doc.xref_set_key(dxref, "ToUnicode", "null")
     return _save(doc, path)
+
+
+def outlined_pdf(tmp_path: Path) -> Path:
+    """Text drawn as vector outlines (as InPage exports do): only curves and a page number per page."""
+    path = tmp_path / "outlined.pdf"
+    doc = _new(3)
+    for i, page in enumerate(doc, start=1):
+        for row in range(20):
+            y = 100 + row * 25
+            page.draw_bezier((72, y), (150, y - 10), (300, y + 10), (520, y), fill=(0, 0, 0))
+        page.insert_text((290, 815), f"0{i}", fontsize=9)
+    return _save(doc, path)
+
+
+def background_pdf(tmp_path: Path) -> Path:
+    """A designed page: a full-page background picture with ordinary text on top."""
+    path = tmp_path / "background.pdf"
+    doc = _new()
+    page = doc[0]
+    page.insert_image(page.rect, pixmap=_gray_pixmap(), keep_proportion=False)
+    _lines(page, 72, 100, PARA_1)
+    return _save(doc, path)
+
+
+def sidebar_pdf(tmp_path: Path) -> Path:
+    """A designed page: a story set on a picture panel covering the left quarter of the page."""
+    path = tmp_path / "sidebar.pdf"
+    doc = _new()
+    page = doc[0]
+    page.insert_image(pymupdf.Rect(0, 0, 150, A4[1]), pixmap=_gray_pixmap(), keep_proportion=False)
+    _lines(page, 10, 100, ["A story told", "in the sidebar", "over a picture", "that spans the", "whole height",
+                           "of the page and", "keeps going on", "for many lines."], size=10)
+    _lines(page, 200, 100, PARA_1, size=9)
+    return _save(doc, path)

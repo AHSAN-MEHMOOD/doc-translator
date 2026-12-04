@@ -169,3 +169,13 @@ def test_engine_waits_between_retry_rounds_after_provider_errors(monkeypatch):
     fp = FakeProvider(UR, error_first_call=True)
     _engine(fp, config=EngineConfig(retry_delay=1.5)).translate_document(_doc("one"))
     assert slept == [1.5]
+
+
+def test_engine_leaves_prefailed_blocks_untouched():
+    fp = FakeProvider(UR)
+    doc = _doc("readable text", "garbled text")
+    bad = doc.blocks[1]
+    bad.status, bad.error, bad.target = BlockStatus.FAILED, "unreadable source text", bad.source
+    stats = _engine(fp).translate_document(doc)
+    assert bad.status == BlockStatus.FAILED and bad.error == "unreadable source text" and bad.target == bad.source
+    assert _sent_ids(fp) == ["b0"] and stats.translated == 1

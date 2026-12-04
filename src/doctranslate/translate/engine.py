@@ -164,6 +164,8 @@ class TranslationEngine:
         units: dict[str, _Unit] = {}
         dnt = self.glossary.dnt_terms()
         for pos, b in enumerate(doc.blocks):
+            if b.status != BlockStatus.PENDING:  # decided by the reader (e.g. unreadable source text)
+                continue
             if b.source in units:
                 units[b.source].blocks.append(b)
                 continue

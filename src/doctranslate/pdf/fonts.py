@@ -10,6 +10,7 @@ import pymupdf
 
 FONTS_DIR = Path(__file__).resolve().parent.parent / "fonts"
 FAMILIES = ("sans", "serif", "mono")
+_SANS_RE = re.compile(r"sans|arial|helvetica|helv|calibri|verdana|tahoma|segoe|aptos|roboto", re.I)
 _SERIF_RE = re.compile(r"times|serif|georgia|cambria|garamond|minion|tiro|palatino|book ?antiqua", re.I)
 _MONO_RE = re.compile(r"mono|courier|consolas|menlo|cour\b", re.I)
 _SERIF_FLAG = 4  # PyMuPDF span flag bit 2
@@ -31,6 +32,8 @@ def family_for(fontname: str, flags: int) -> str:
     name = fontname.split("+", 1)[-1]
     if _MONO_RE.search(name) or flags & _MONO_FLAG:
         return "mono"
+    if _SANS_RE.search(name):  # checked before the flag: PyMuPDF marks some embedded sans fonts "serifed"
+        return "sans"
     if _SERIF_RE.search(name) or flags & _SERIF_FLAG:
         return "serif"
     return "sans"

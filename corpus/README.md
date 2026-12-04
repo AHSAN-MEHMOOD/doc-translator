@@ -21,7 +21,7 @@ The corpus is for internal testing only. Customer documents never go in this fol
 | `udhr-en-word.pdf` | Plain headings and articles (Word → PDF) | en | Word export of https://unpkg.com/udhr@6.0.0/declaration/eng.html | UN, freely reproducible |
 | `udhr-ur-word.pdf` | **Urdu source** in Nastaliq (Urdu Typesetting). **Hard case:** spurious spaces inside words on extraction | ur | Word export of https://unpkg.com/udhr@6.0.0/declaration/urd.html | UN, freely reproducible |
 | `udhr-ar-word.pdf` | **Arabic source** (Arial). **Hard case:** lam-alef extracted reversed | ar | Word export of https://unpkg.com/udhr@6.0.0/declaration/arb.html | UN, freely reproducible |
-| `undp-ruleoflaw-ur-SCANNED.pdf` | **Negative case:** scanned Urdu with no text layer. Must be refused with a clear message, not "translated" | ur | https://www.undp.org/sites/g/files/zskgke326/files/migration/pk/DAP-Vol4-TheRuleofLaw-URDU_Part1.pdf | © UNDP Pakistan, internal testing only |
+| `undp-ruleoflaw-ur-SCANNED.pdf` | **Negative case:** Urdu set as vector outlines (InPage-style; no images, no text layer except page numbers). Must be refused with a clear message, not "translated" | ur | https://www.undp.org/sites/g/files/zskgke326/files/migration/pk/DAP-Vol4-TheRuleofLaw-URDU_Part1.pdf | © UNDP Pakistan, internal testing only |
 
 The UDHR HTML sources are the **ground truth** for measuring how accurately Urdu and Arabic text is extracted from the PDFs.
 

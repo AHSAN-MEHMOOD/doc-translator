@@ -75,9 +75,20 @@ def _cell_of(line: Line, cells: list[Box]) -> int | None:
     return None
 
 
-def _starts_new(cur: RawBlock, ln: Line, cell: int | None) -> bool:
+def _ruled_between(a: Line, b: Line, rules: list[Box]) -> bool:
+    """True when a drawn horizontal rule (or a box edge) runs between line a and the line b below it."""
+    lo, hi = a.baseline + 0.5, b.baseline - 0.6 * line_size(b)
+    x0, x1 = max(a.bbox[0], b.bbox[0]), min(a.bbox[2], b.bbox[2])
+    return any(lo < (r[1] + r[3]) / 2 < hi and min(x1, r[2]) - max(x0, r[0]) > 0 for r in rules)
+
+
+def _starts_new(cur: RawBlock, ln: Line, cell: int | None, rules: list[Box]) -> bool:
     prev = cur.lines[-1]
-    if ln.block_no != prev.block_no or cell != cur.cell:
+    if ln.block_no != prev.block_no:
+        return True
+    # find_tables may take a whole form frame for one table and make every unruled text row a cell: a new
+    # cell starts a new block only where something is drawn between the lines
+    if cell != cur.cell and (cell is None or cur.cell is None or _ruled_between(prev, ln, rules)):
         return True
     if min(ln.bbox[2], prev.bbox[2]) <= max(ln.bbox[0], prev.bbox[0]):  # no horizontal overlap: another column
         return True
@@ -96,12 +107,13 @@ def _starts_new(cur: RawBlock, ln: Line, cell: int | None) -> bool:
     return bool(LIST_MARKER_RE.match(ln.text))
 
 
-def group_lines(lines: list[Line], cells: list[Box], page: int = 0) -> list[RawBlock]:
+def group_lines(lines: list[Line], cells: list[Box], page: int = 0, rules: list[Box] = ()) -> list[RawBlock]:
+    """``rules``: thin horizontal lines and box edges drawn on the page."""
     blocks: list[RawBlock] = []
     cur: RawBlock | None = None
     for ln in lines:
         cell = _cell_of(ln, cells)
-        if cur is not None and not _starts_new(cur, ln, cell):
+        if cur is not None and not _starts_new(cur, ln, cell, list(rules)):
             cur.lines.append(ln)
             continue
         cur = RawBlock(page, [ln], cell=cell)
@@ -232,7 +244,7 @@ def align_of(rb: RawBlock, page_width: float) -> str:
     def tight(vals):
         return max(vals) - min(vals) <= ALIGN_TOL
 
-    body_x0s = x0s[1:]  # a first-line indent says nothing about the alignment
+    body_x0s = x0s[1:] if len(x0s) > 2 else x0s  # a first-line indent says nothing about the alignment
     if tight(body_x0s) and tight(x1s[:-1]) and len(rb.lines) > 2:
         return "justify"
     if tight(body_x0s):

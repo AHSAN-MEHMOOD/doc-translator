@@ -191,3 +191,20 @@ def test_indented_justified_paragraph_is_justify_not_right():
     assert align_of(rb, 595) == "justify"
     rb = RawBlock(0, [_row(312, 480, 100), _row(307, 525, 112), _row(307, 420, 124)])
     assert align_of(rb, 595) == "left"
+
+
+def test_cell_change_splits_only_where_a_rule_separates_the_lines():
+    from doctranslate.pdf.group import group_lines
+
+    # find_tables can take a whole form frame for one table and make each unruled text row a "cell"
+    lines = [_row(36, 287, 100), _row(36, 280, 112)]
+    cells = [(36, 90, 290, 104), (36, 104, 290, 118)]
+    assert len(group_lines(lines, cells, 0)) == 1
+    assert len(group_lines(lines, cells, 0, rules=[(36, 104, 290, 104.5)])) == 2
+
+
+def test_two_line_centred_block_stays_centred():
+    from doctranslate.pdf.group import align_of
+
+    rb = RawBlock(0, [_row(259, 336, 160), _row(120, 475, 175)])  # "Google AI Language" / e-mail line
+    assert align_of(rb, 595) == "center"

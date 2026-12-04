@@ -61,9 +61,15 @@ def test_writer_places_first_baseline_where_it_was(tmp_path):
 
 def test_writer_keeps_first_baseline_when_shrinking(tmp_path):
     src = simple_pdf(tmp_path)
-    out, doc, s = translate_by_hand(src, tmp_path)  # "INTRODUCTION" is wider than the box: it is shrunk
-    new, old = _first_span(out, "INTRODUCTION"), _first_span(src, "Introduction")
+    # upper case runs longer, and the next paragraph leaves no room below: the first paragraph is shrunk
+    # (the one-line heading "INTRODUCTION" widens into its free row instead)
+    out, doc, s = translate_by_hand(src, tmp_path)
+    para = next(b for b in doc.blocks if plain_text(b.source).startswith("This report"))
+    assert any(e.block_id == para.id and e.step == "shrunk" for e in s.overflow)
+    new, old = _first_span(out, "THIS REPORT"), _first_span(src, "This report")
     assert new["size"] < old["size"] and abs(new["origin"][1] - old["origin"][1]) < 1.0
+    head = _first_span(out, "INTRODUCTION")
+    assert abs(head["size"] - _first_span(src, "Introduction")["size"]) <= 0.1 * head["size"]
 
 
 def test_writer_keeps_list_markers_and_drawings(tmp_path):

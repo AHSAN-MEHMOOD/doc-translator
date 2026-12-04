@@ -13,7 +13,7 @@ import pymupdf
 from doctranslate.inline import Atom, parse
 from doctranslate.model import BlockStatus, Document
 from doctranslate.pdf.fonts import font_archive, font_css, font_for
-from doctranslate.pdf.session import BlockGeo, OverflowEvent, PdfSession, SpanStyle
+from doctranslate.pdf.session import BlockGeo, Box, OverflowEvent, PdfSession, SpanStyle
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +23,11 @@ FIT_EPSILON = 0.01  # points
 SCALE_STEPS = 7  # bisection steps when searching a scale
 PLACE_MARGIN = 0.5  # points added below the measured height when inserting
 WORD_SLACK = 2.0  # points kept free beside the widest word (body margin, rounding)
+SHRINK_MIN = 0.75  # ladder steps 2-4 shrink no further than this
+TIGHT_LINE_HEIGHT = 1.0  # ladder step 3
+FORCED_MIN = 0.05  # step 5 searches down to this scale
+OBSTACLE_MIN_HEIGHT = 2.0  # drawings at most this tall (rules, underlines) do not stop a block growing
+EDGE_TOL = 0.5  # points
 
 
 def _hex(color: int) -> str:
@@ -181,12 +186,12 @@ def place(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str, scale: fl
 
     The box handed to insert_htmlbox is the measured height plus a margin: PyMuPDF's own fit search can accept
     a box that is an exact multiple of the line height and silently drop the lines that follow."""
-    height = needed_height(html, css, rect.width / scale) * scale + PLACE_MARGIN
-    used = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height)
-    spare, got = page.insert_htmlbox(used, html, css=css, scale_low=scale * 0.98, archive=font_archive())
+    height = needed_height(html, css, rect.width / scale) * scale
+    box = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height + PLACE_MARGIN)
+    spare, got = page.insert_htmlbox(box, html, css=css, scale_low=scale * 0.98, archive=font_archive())
     if spare < 0:  # should not happen after measuring; never lose text
-        spare, got = page.insert_htmlbox(used, html, css=css, scale_low=0, archive=font_archive())
-    return used, got
+        spare, got = page.insert_htmlbox(box, html, css=css, scale_low=0, archive=font_archive())
+    return pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height), got
 
 
 def _erase(page: pymupdf.Page, geos: list[BlockGeo]) -> None:
@@ -205,16 +210,141 @@ def _erase(page: pymupdf.Page, geos: list[BlockGeo]) -> None:
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
 
 
-def write_block(page: pymupdf.Page, block_id: str, target: str, geo: BlockGeo, session: PdfSession) -> None:
-    html, css = build_html(target, geo), block_css(geo)
-    rect = text_rect(geo)
-    word = widest_word(target, geo)
-    scale = best_scale(html, css, rect.width, rect.height, 0.05, word) or 0.05
-    if scale < 1.0:
-        session.overflow.append(OverflowEvent(block_id, geo.page + 1, "forced", round(scale, 3)))
-    if scale < 1.0:
-        rect = text_rect(geo, scale=scale)
-    place(page, rect, html, css, scale)
+def free_below(box: Box, obstacles: list[Box], page_bottom: float) -> float:
+    """The y coordinate a block may grow down to: the top of the nearest obstacle below it that overlaps it
+    horizontally, the bottom of an obstacle around it (a table cell, a panel), or ``page_bottom``."""
+    x0, y0, x1, y1 = box
+    limit = page_bottom
+    for ox0, oy0, ox1, oy1 in obstacles:
+        if min(x1, ox1) - max(x0, ox0) <= 0:
+            continue
+        if oy0 >= y1 - EDGE_TOL:
+            limit = min(limit, oy0)
+        elif oy0 <= y0 + EDGE_TOL and oy1 >= y1 - EDGE_TOL:
+            limit = min(limit, oy1)
+    return max(limit, y1)
+
+
+def _free_across(box: Box, obstacles: list[Box], text_x: tuple[float, float]) -> tuple[float, float]:
+    """How far a single line may widen left and right: up to the nearest obstacle on its row, or the page's
+    text margins."""
+    x0, y0, x1, y1 = box
+    left, right = min(text_x[0], x0), max(text_x[1], x1)
+    for ox0, oy0, ox1, oy1 in obstacles:
+        if min(y1, oy1) - max(y0, oy0) <= EDGE_TOL:
+            continue
+        if ox1 <= x0 + EDGE_TOL:
+            left = max(left, ox1)
+        elif ox0 >= x1 - EDGE_TOL:
+            right = min(right, ox0)
+    return left, right
+
+
+def _widened(geo: BlockGeo, rect: pymupdf.Rect, obstacles: list[Box], text_x: tuple[float, float] | None
+             ) -> pymupdf.Rect:
+    """A one-line block (a title, a heading, a label) may use free space on its row before it shrinks:
+    the bundled fonts are often wider than the original."""
+    if geo.lines != 1 or text_x is None:
+        return rect
+    left, right = _free_across(geo.box, obstacles, text_x)
+    gutter = geo.base.size  # keep a neighbour's gutter clear
+    left = min(left + gutter if left > text_x[0] else left, geo.box[0])
+    right = max(right - gutter if right < text_x[1] else right, geo.box[2])
+    r = pymupdf.Rect(rect)
+    if geo.align == "left" or geo.align == "justify":
+        r.x1 = max(r.x1, right)
+    elif geo.align == "right":
+        r.x0 = min(r.x0, left)
+    else:
+        grow = max(0.0, min(r.x0 - left, right - r.x1))
+        r.x0, r.x1 = r.x0 - grow, r.x1 + grow
+    return r
+
+
+def _try(geo: BlockGeo, html: str, rect: pymupdf.Rect, y1: float, scale_min: float, word: float
+         ) -> tuple[float, float] | None:
+    """(line height, scale) of the first of ladder steps 1-3 that fits between rect's sides and y1."""
+    lh0 = line_height_for(geo)
+    for lh in [lh0] + ([TIGHT_LINE_HEIGHT] if lh0 > TIGHT_LINE_HEIGHT else []):
+        scale = _scale_in(geo, html, rect, y1, lh, scale_min, word)
+        if scale is not None:
+            return lh, scale
+    return None
+
+
+def _scale_in(geo: BlockGeo, html: str, rect: pymupdf.Rect, y1: float, lh: float, scale_min: float, word: float
+              ) -> float | None:
+    css = block_css(geo, lh)
+    top = text_rect(geo, lh).y0
+    scale = best_scale(html, css, rect.width, y1 - top, scale_min, word)
+    if scale is None or scale >= 1.0:
+        return scale
+    # shrinking lowers the first line's top a little (the baseline stays put): check the text still ends by y1
+    while scale >= scale_min:
+        top = text_rect(geo, lh, scale).y0
+        if needed_height(html, css, rect.width / scale) * scale <= y1 - top + FIT_EPSILON:
+            return scale
+        scale *= 0.98
+    return None
+
+
+def fit_block(page: pymupdf.Page, geo: BlockGeo, html: str, obstacles: list[Box], page_bottom: float,
+              block_id: str = "", word: float = 0.0, text_x: tuple[float, float] | None = None
+              ) -> tuple[Box, OverflowEvent | None]:
+    """Run the overflow ladder (M2 design §5.5) and write the block at the first step that fits: original
+    size, shrunk (to 75%), tightened (line height 1.0, to 75%), grown (into free space below, steps 1-3
+    again), forced (any scale). Text is never cut off. Returns the rect used and the event (None at step 1)."""
+    rect = _widened(geo, text_rect(geo), obstacles, text_x)
+    lh0 = line_height_for(geo)
+
+    def event(step: str, scale: float) -> OverflowEvent:
+        return OverflowEvent(block_id, geo.page + 1, step, round(scale, 3))
+
+    ev: OverflowEvent | None = None
+    got = _try(geo, html, rect, rect.y1, SHRINK_MIN, word)
+    y1 = rect.y1
+    if got is not None:
+        lh, scale = got
+        if lh != lh0:
+            ev = event("tightened", scale)
+        elif scale < 1.0:
+            ev = event("shrunk", scale)
+    else:
+        grown = free_below(geo.box, obstacles, page_bottom)
+        if grown > rect.y1 + EDGE_TOL:
+            got = _try(geo, html, rect, grown, SHRINK_MIN, word)
+            if got is not None:
+                y1 = grown
+                ev = event("grown", got[1])
+        if got is None:
+            y1 = max(grown, rect.y1)
+            lh = min(lh0, TIGHT_LINE_HEIGHT)
+            scale = _scale_in(geo, html, rect, y1, lh, FORCED_MIN, word) or FORCED_MIN
+            got = (lh, scale)
+            ev = event("forced", scale)
+    lh, scale = got
+    r = text_rect(geo, lh, scale)
+    r.x0, r.x1 = rect.x0, rect.x1
+    used, _ = place(page, r, html, block_css(geo, lh), scale)
+    return tuple(used), ev
+
+
+def write_block(page: pymupdf.Page, block_id: str, target: str, geo: BlockGeo, session: PdfSession,
+                obstacles: list[Box], page_bottom: float, text_x: tuple[float, float] | None = None) -> Box:
+    rect, ev = fit_block(page, geo, build_html(target, geo), obstacles, page_bottom, block_id,
+                         widest_word(target, geo), text_x)
+    if ev is not None:
+        session.overflow.append(ev)
+    return rect
+
+
+def _page_obstacles(page: pymupdf.Page) -> list[Box]:
+    out = [tuple(i["bbox"]) for i in page.get_image_info()]
+    for d in page.get_drawings():
+        r = d["rect"]
+        if r.height > OBSTACLE_MIN_HEIGHT:  # vertical lines count too (zero width)
+            out.append(tuple(r))
+    return out
 
 
 def write_pdf(doc: Document, session: PdfSession, out_path: Path) -> None:
@@ -223,12 +353,23 @@ def write_pdf(doc: Document, session: PdfSession, out_path: Path) -> None:
     for b in doc.blocks:
         if b.status == BlockStatus.TRANSLATED and b.target is not None and b.id in session.geo:
             by_page[session.geo[b.id].page].append(b)
+    all_geo: dict[int, list[tuple[str, BlockGeo]]] = defaultdict(list)
+    for bid, g in session.geo.items():
+        all_geo[g.page].append((bid, g))
     for pno in sorted(by_page):
         page = pdf[pno]
         blocks = by_page[pno]
+        text_boxes = [g.box for _, g in all_geo[pno]] + list(session.kept_boxes.get(pno, []))
+        page_bottom = max(b[3] for b in text_boxes)  # the bottom margin is where the original text ended
+        text_x = (min(b[0] for b in text_boxes), max(b[2] for b in text_boxes))
+        drawn = _page_obstacles(page)  # read before erasing and writing
         _erase(page, [session.geo[b.id] for b in blocks])
+        placed: list[Box] = []
         for b in blocks:
-            write_block(page, b.id, b.target, session.geo[b.id], session)
+            others = [g.box for bid, g in all_geo[pno] if bid != b.id]
+            obstacles = others + list(session.kept_boxes.get(pno, [])) + drawn + placed
+            placed.append(write_block(page, b.id, b.target, session.geo[b.id], session, obstacles, page_bottom,
+                                      text_x))
     session.pages_out = pdf.page_count
     pdf.subset_fonts()
     pdf.save(out_path, garbage=3, deflate=True)

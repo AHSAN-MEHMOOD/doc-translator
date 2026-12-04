@@ -48,6 +48,23 @@ def _short_rules(page: pymupdf.Page) -> list[Box]:
     return out
 
 
+def _h_edges(page: pymupdf.Page) -> list[Box]:
+    """Every horizontal line drawn on the page: rules, and the top and bottom edges of boxes."""
+    out: list[Box] = []
+    for d in page.get_drawings():
+        for item in d["items"]:
+            if item[0] == "l":
+                a, b = item[1], item[2]
+                if abs(a.y - b.y) < 1 and abs(a.x - b.x) > 5:
+                    out.append((min(a.x, b.x), a.y - 0.5, max(a.x, b.x), a.y + 0.5))
+            elif item[0] == "re":
+                r = item[1]
+                if r.width > 5:
+                    out.append((r.x0, r.y0 - 0.5, r.x1, r.y0 + 0.5))
+                    out.append((r.x0, r.y1 - 0.5, r.x1, r.y1 + 0.5))
+    return out
+
+
 def reading_order(blocks: list[RawBlock], page_width: float, rtl: bool = False) -> list[RawBlock]:
     """Top to bottom; between full-width blocks, the left column before the right one (right first on
     right-to-left pages)."""
@@ -101,11 +118,14 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
                 session.kept["in_image"] += 1
             else:
                 lines.append(ln)
+                continue
+            session.kept_boxes.setdefault(page.number, []).append(ln.bbox)
         if (has_rtl_text(page) and NASTALIQ_DOTS_WARNING not in session.warnings
                 and detached_dot_share(page) > DOT_GLYPH_SHARE):
             session.warnings.append(NASTALIQ_DOTS_WARNING)
         cells, table_boxes = _tables(page)
-        pages.append(reading_order(group_lines(lines, cells, page.number), page.rect.width, has_rtl_text(page)))
+        grouped = group_lines(lines, cells, page.number, _h_edges(page) if cells else [])
+        pages.append(reading_order(grouped, page.rect.width, has_rtl_text(page)))
         objects.append(all_images + table_boxes)
         rules.append(_short_rules(page))
 

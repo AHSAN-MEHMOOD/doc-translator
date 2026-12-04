@@ -1,9 +1,9 @@
 # M0 spikes (throwaway)
 
-These scripts answer the open questions of milestone M0 (see the spec, §9). Nothing in `src/` imports them. PyMuPDF is AGPL and is installed only through the `spike` extra:
+These scripts answer the open questions of milestone M0 (see the spec, §9). Nothing in `src/` imports them. PyMuPDF (AGPL or Artifex commercial) has been a runtime dependency of `doctranslate` since M2, so the normal install is enough:
 
 ```bash
-.venv/Scripts/python -m pip install -e .[spike]
+.venv/Scripts/python -m pip install -e .[dev]
 ```
 
 ## 1. RTL rendering in PDF: `rtl_pdf_render.py`

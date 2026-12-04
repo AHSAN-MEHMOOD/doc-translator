@@ -13,11 +13,11 @@ dependencies = [
     "lxml>=5",
     "google-genai>=3.0",
     "httpx2",
+    "pymupdf>=1.24",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-spike = ["pymupdf>=1.24"]
 
 [project.scripts]
 doctranslate = "doctranslate.cli:main"
@@ -26,7 +26,8 @@ doctranslate = "doctranslate.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-doctranslate = ["profile_data/*.toml"]
+doctranslate = ["profile_data/*.toml", "fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["corpus: needs corpus/pdf (skipped when absent)"]

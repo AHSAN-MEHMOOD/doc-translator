@@ -48,3 +48,8 @@ Exit codes: `0` done, `2` usage error (bad language, missing file, PDF input, no
 Gemini requests are retried with backoff on rate limits (429) and server errors, and time out after 3 minutes.
 
 PDF input arrives in milestone M2.
+
+## Licences of what we ship
+
+- **PyMuPDF** (the PDF engine) is AGPL-3.0 or Artifex commercial. It is fine for development and internal testing. Before customers pay (milestone M4), either buy the Artifex commercial licence or release the service's source under AGPL. `pymupdf_layout` and `pymupdf4llm` must never be used: they are PolyForm Noncommercial, which rules out commercial use even under AGPL.
+- **Noto Sans, Noto Serif and Noto Sans Mono** in `src/doctranslate/fonts/` are under the SIL Open Font License (`OFL.txt`). Bundling and embedding them in output PDFs is allowed.

@@ -45,11 +45,21 @@ def font_archive() -> pymupdf.Archive:
 
 
 @functools.cache
-def font_css() -> str:
+def font_css(faces: frozenset[tuple[str, bool, bool]] | None = None) -> str:
+    """@font-face rules for the given (family, bold, italic) faces, or all of them. Every declared face is
+    loaded on each layout, so callers should declare only the faces they use."""
     rules = []
     for fam, files in _FILES.items():
         for key, file in files.items():
             weight, style = key.split()
+            if faces is not None and (fam, weight == "bold", style == "italic") not in faces:
+                continue
             rules.append(f"@font-face {{font-family: ds-{fam}; src: url({file}); "
                          f"font-weight: {weight}; font-style: {style};}}")
     return "\n".join(rules)
+
+
+@functools.cache
+def font_for(family: str, bold: bool, italic: bool) -> pymupdf.Font:
+    key = f"{'bold' if bold else 'normal'} {'italic' if italic else 'normal'}"
+    return pymupdf.Font(fontfile=str(FONTS_DIR / _FILES[family][key]))

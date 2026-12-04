@@ -127,23 +127,26 @@ def to_tagged(rb: RawBlock) -> tuple[str, SpanStyle, dict[int, SpanStyle], list[
         spans = list(ln.spans)
         line_pieces: list[list] = []
         skip = rb._marker_chars if i == 0 else 0
+        run: pymupdf.Rect | None = None  # one erase rectangle per run of translated spans (redactions are slow)
         for s in spans:
             text, chars = s.text, s.chars
             if skip:
                 take = min(skip, len(text))
                 text, chars, skip = text[take:], chars[take:], skip - take
-            if not text or _symbol_glyphs(s.style.font, text):
-                continue  # unmapped symbol glyphs (check marks...) stay on the page as they are
+            if text and _symbol_glyphs(s.style.font, text):
+                if run is not None:  # unmapped symbol glyphs (check marks...) stay on the page as they are
+                    rects.append(tuple(run))
+                    run = None
+                continue
             text = _C0_RE.sub("", text)  # stray control characters (tab leaders...) are not text
             if not text:
                 continue
             line_pieces.append([text, s.style if text.strip() else None])
-            if text.strip():
-                ink = [c.bbox for c in chars if not c.c.isspace()]
-                r = pymupdf.Rect(ink[0])
-                for b in ink[1:]:
-                    r |= b
-                rects.append(tuple(r))
+            for c in chars:
+                if not c.c.isspace():
+                    run = pymupdf.Rect(c.bbox) if run is None else run | c.bbox
+        if run is not None:
+            rects.append(tuple(run))
         if not line_pieces:
             continue
         line_pieces[0][0] = line_pieces[0][0].lstrip()
@@ -229,9 +232,10 @@ def align_of(rb: RawBlock, page_width: float) -> str:
     def tight(vals):
         return max(vals) - min(vals) <= ALIGN_TOL
 
-    if tight(x0s) and tight(x1s[:-1]) and len(rb.lines) > 2:
+    body_x0s = x0s[1:]  # a first-line indent says nothing about the alignment
+    if tight(body_x0s) and tight(x1s[:-1]) and len(rb.lines) > 2:
         return "justify"
-    if tight(x0s):
+    if tight(body_x0s):
         return "left"
     if tight(x1s):
         return "right"

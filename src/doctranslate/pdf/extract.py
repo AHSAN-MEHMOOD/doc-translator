@@ -154,7 +154,29 @@ def page_lines(page: pymupdf.Page) -> list[Line]:
             for s in spans[1:]:
                 box |= s.bbox
             lines.append(Line(spans, tuple(box), abs(dy) < 1e-3 and dx > 0, block["number"]))
-    return lines
+    return _join_row_pieces(lines)
+
+
+def _join_row_pieces(lines: list[Line]) -> list[Line]:
+    """Join neighbouring lines of one block that share a baseline: justified output (LaTeX) often draws a row
+    in pieces, and MuPDF makes a line of each piece when the gap between them is wide."""
+    out: list[Line] = []
+    for ln in lines:
+        prev = out[-1] if out else None
+        if prev is not None and prev.block_no == ln.block_no and prev.horizontal and ln.horizontal:
+            size = prev.spans[-1].style.size
+            gap = ln.bbox[0] - prev.bbox[2]
+            if abs(ln.baseline - prev.baseline) <= ROW_TOLERANCE * size and -0.5 <= gap <= COLUMN_GAP * size:
+                last = prev.spans[-1]
+                if not last.text.endswith(" ") and not ln.text.startswith(" "):
+                    y0, y1 = last.bbox[1], last.bbox[3]
+                    last.chars.append(Char(" ", (prev.bbox[2], y0, ln.bbox[0], y1), (prev.bbox[2], prev.baseline)))
+                    last.text += " "
+                prev.spans.extend(ln.spans)
+                prev.bbox = tuple(pymupdf.Rect(prev.bbox) | ln.bbox)
+                continue
+        out.append(ln)
+    return out
 
 
 RTL_PAGE_MIN_LETTERS = 20  # a page is read through the content stream when it has this many ...

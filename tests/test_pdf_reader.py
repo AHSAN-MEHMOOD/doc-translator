@@ -165,3 +165,29 @@ def test_bold_heading_line_splits_from_following_paragraph():
     blocks = group_lines([line("Our shared principles", 100, bold), line("The new agenda is guided by", 112),
                           line("the purposes of the Charter.", 124)], [])
     assert [len(b.lines) for b in blocks] == [1, 2]
+
+
+def test_pieces_of_one_row_stay_in_one_paragraph(tmp_path):
+    from tests.helpers.pdf_factory import split_row_pdf
+
+    doc, _ = read_pdf(split_row_pdf(tmp_path), "en", "fr")
+    assert len(doc.blocks) == 1
+    assert "approaches. The major limitation" in plain_text(doc.blocks[0].source)
+
+
+def _row(x0, x1, y):
+    st = SpanStyle("Times", 10.0, 0, False, False, False, "serif")
+    return Line([Span("x", (x0, y - 8, x1, y + 2), st, [Char("x", (x0, y - 8, x1, y + 2), (x0, y))])],
+                (x0, y - 8, x1, y + 2), True, 0)
+
+
+def test_indented_justified_paragraph_is_justify_not_right():
+    from doctranslate.pdf.group import align_of
+
+    # first line indented; the paragraph runs on to the next column, so its last line is full too
+    rb = RawBlock(0, [_row(312, 525, 100), _row(307, 525, 112), _row(307, 525, 124), _row(307, 525, 136)])
+    assert align_of(rb, 595) == "justify"
+    rb = RawBlock(0, [_row(312, 525, 100), _row(307, 525, 112), _row(307, 420, 124)])
+    assert align_of(rb, 595) == "justify"
+    rb = RawBlock(0, [_row(312, 480, 100), _row(307, 525, 112), _row(307, 420, 124)])
+    assert align_of(rb, 595) == "left"

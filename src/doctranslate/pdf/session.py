@@ -30,6 +30,8 @@ class BlockGeo:
     align: str = "left"  # left | center | right | justify
     line_height: float = 1.2  # baseline distance / font size
     marker: str | None = None  # list marker kept on the page, not in the text
+    baseline: float | None = None  # baseline of the first line
+    lines: int = 1  # number of text lines in the original
 
 
 @dataclass

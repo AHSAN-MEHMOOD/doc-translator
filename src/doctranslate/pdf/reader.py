@@ -124,6 +124,7 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
             session.geo[block.id] = BlockGeo(
                 page=pno, box=rb.bbox, span_rects=rects, base=base, groups=groups,
                 align=align_of(rb, width), line_height=line_height_of(rb), marker=rb.marker,
+                baseline=rb.lines[0].baseline, lines=len(rb.lines),
             )
     pdf.close()
     log.info("read %d blocks from %d pages (%d scanned)", len(doc.blocks), session.page_count, len(scanned))

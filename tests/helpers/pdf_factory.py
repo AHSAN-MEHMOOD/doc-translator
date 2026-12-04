@@ -267,3 +267,17 @@ def alternating_header_pdf(tmp_path: Path, n: int = 5) -> Path:
                          fontsize=9)
         _lines(page, 72, 120, [f"Body paragraph on page {i} with enough words to be a paragraph."])
     return _save(doc, path)
+
+
+def split_row_pdf(tmp_path: Path) -> Path:
+    """A paragraph whose second row is drawn as two text pieces with a gap (as justified LaTeX output is):
+    "cially for the fine-tuning approaches." and "The ma-" share a baseline."""
+    path = tmp_path / "split_row.pdf"
+    doc = _new()
+    page = doc[0]
+    y = _lines(page, 72, 100, ["We argue that current techniques restrict the power of the pre-trained espe-"])
+    page.insert_text((72, y), "cially for the fine-tuning approaches.", fontsize=11, fontname="helv")
+    page.insert_text((72 + pymupdf.get_text_length("cially for the fine-tuning approaches.", "helv", 11) + 10, y),
+                     "The ma-", fontsize=11, fontname="helv")
+    _lines(page, 72, y + 11 * 1.3, ["jor limitation is that standard language models are unidirectional."])
+    return _save(doc, path)

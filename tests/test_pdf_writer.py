@@ -1,0 +1,178 @@
+from pathlib import Path
+
+import pymupdf
+
+from doctranslate.inline import plain_text
+from doctranslate.model import BlockStatus
+from doctranslate.pdf.reader import read_pdf
+from doctranslate.pdf.writer import write_pdf
+from tests.helpers.pdf_factory import _lines, _new, _save, rotated_page_pdf, simple_pdf, table_pdf, tight_pdf
+
+
+def _fix_tags(text):
+    for a, b in (("<G", "<g"), ("</G", "</g"), ("<X", "<x"), ("&AMP;", "&amp;"), ("&LT;", "&lt;"), ("&GT;", "&gt;")):
+        text = text.replace(a, b)
+    return text
+
+
+def translate_by_hand(src: Path, tmp_path: Path, only=None, fail=(), mutate=str.upper):
+    """Read, give every chosen block an uppercase 'translation', write. Returns (out, doc, session)."""
+    doc, s = read_pdf(src, "en", "fr")
+    for i, b in enumerate(doc.blocks):
+        if i in fail:
+            b.status, b.target, b.error = BlockStatus.FAILED, b.source, "test"
+        elif only is None or i in only:
+            b.status, b.target = BlockStatus.TRANSLATED, _fix_tags(mutate(b.source))
+        else:
+            b.status, b.target = BlockStatus.SKIPPED, b.source
+    out = tmp_path / f"{src.stem}.out.pdf"
+    write_pdf(doc, s, out)
+    return out, doc, s
+
+
+def test_writer_replaces_text_and_keeps_pages(tmp_path):
+    src = simple_pdf(tmp_path)
+    out, _, s = translate_by_hand(src, tmp_path)
+    a, b = pymupdf.open(src), pymupdf.open(out)
+    assert b.page_count == a.page_count == s.pages_out and b[0].rect == a[0].rect
+    txt = b[0].get_text()
+    assert "INTRODUCTION" in txt and "Introduction" not in txt
+    assert "THE FINAL FIGURES ARE PUBLISHED ON OUR WEBSITE" in " ".join(txt.split())
+
+
+def _first_span(path, text):
+    for b in pymupdf.open(path)[0].get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            for sp in ln["spans"]:
+                if sp["text"].startswith(text):
+                    return sp
+    raise AssertionError(text)
+
+
+def test_writer_places_first_baseline_where_it_was(tmp_path):
+    src = simple_pdf(tmp_path)
+    out, doc, s = translate_by_hand(src, tmp_path, mutate=lambda t: t)  # same text: it fits at full size
+    for word in ("Introduction", "This report"):
+        new, old = _first_span(out, word), _first_span(src, word)
+        assert "Noto" in new["font"]
+        assert abs(new["origin"][1] - old["origin"][1]) < 1.0 and abs(new["origin"][0] - old["origin"][0]) < 1.5
+        assert abs(new["size"] - old["size"]) <= 0.1 * old["size"]  # Noto runs a little wider than Helvetica
+
+
+def test_writer_keeps_first_baseline_when_shrinking(tmp_path):
+    src = simple_pdf(tmp_path)
+    out, doc, s = translate_by_hand(src, tmp_path)  # "INTRODUCTION" is wider than the box: it is shrunk
+    new, old = _first_span(out, "INTRODUCTION"), _first_span(src, "Introduction")
+    assert new["size"] < old["size"] and abs(new["origin"][1] - old["origin"][1]) < 1.0
+
+
+def test_writer_keeps_list_markers_and_drawings(tmp_path):
+    out, _, _ = translate_by_hand(simple_pdf(tmp_path), tmp_path)
+    assert pymupdf.open(out)[0].get_text().count("•") == 3
+    src = table_pdf(tmp_path)
+    out, _, _ = translate_by_hand(src, tmp_path)
+    assert len(pymupdf.open(out)[0].get_drawings()) == len(pymupdf.open(src)[0].get_drawings())
+    assert "ROW 2 COLUMN 3" in pymupdf.open(out)[0].get_text()
+
+
+def test_writer_keeps_neighbouring_untranslated_text(tmp_path):
+    out, doc, _ = translate_by_hand(tight_pdf(tmp_path), tmp_path, only={0})
+    txt = " ".join(pymupdf.open(out)[0].get_text().split())
+    assert "Second paragraph stays exactly as it was Second paragraph second line" in txt
+    assert "FIRST PARAGRAPH LINE ONE" in txt and "First paragraph" not in txt
+
+
+def test_writer_restores_uri_link(tmp_path):
+    out, doc, s = translate_by_hand(simple_pdf(tmp_path), tmp_path)
+    links = pymupdf.open(out)[0].get_links()
+    assert links and all(lk.get("uri") == "https://example.org/results" for lk in links)  # old one gone, new set
+    para = next(b for b in doc.blocks if "website" in plain_text(b.source))
+    assert all(lk["from"].intersects(pymupdf.Rect(s.geo[para.id].box)) for lk in links)
+
+
+def test_writer_failed_block_keeps_original(tmp_path):
+    out, _, _ = translate_by_hand(simple_pdf(tmp_path), tmp_path, fail={1})
+    txt = pymupdf.open(out)[0].get_text()
+    assert "This report describes the work" in txt and "THIS REPORT DESCRIBES" not in txt
+
+
+def test_writer_uses_matching_family(tmp_path):
+    doc = _new()
+    _lines(doc[0], 72, 100, ["A serif paragraph set in Times for the test."], font="tiro")
+    src = _save(doc, tmp_path / "serif.pdf")
+    out, _, _ = translate_by_hand(src, tmp_path)
+    assert any("Noto Serif" in f[3] for f in pymupdf.open(out)[0].get_fonts())
+
+
+def test_writer_handles_rotated_page(tmp_path):
+    src = rotated_page_pdf(tmp_path)
+    out, _, _ = translate_by_hand(src, tmp_path)
+    orig = pymupdf.open(src)[0].search_for("This")[0]
+    page = pymupdf.open(out)[0]
+    hits = page.search_for("THIS")
+    assert hits and abs(hits[0].x0 - orig.x0) < 5 and abs(hits[0].y0 - orig.y0) < 5
+    assert "This report" not in page.get_text() and page.rotation == 90
+
+
+def test_writer_subsets_fonts(tmp_path):
+    out, _, _ = translate_by_hand(simple_pdf(tmp_path), tmp_path)
+    assert out.stat().st_size < 300_000
+
+
+def test_writer_never_drops_wrapped_lines(tmp_path):
+    out, doc, _ = translate_by_hand(table_pdf(tmp_path), tmp_path)
+    txt = " ".join(pymupdf.open(out)[0].get_text().split())
+    assert all(f"ROW {r} COLUMN {c}" in txt for r in range(1, 4) for c in range(1, 4))
+
+
+def test_block_css_declares_only_the_faces_the_block_uses():
+    # every @font-face is loaded on each layout (~2 ms a face): declaring all ten made writing a page take seconds
+    from doctranslate.pdf.session import BlockGeo, SpanStyle
+    from doctranslate.pdf.writer import block_css
+
+    base = SpanStyle("Helvetica", 10.0, 0, False, False, False, "sans")
+    italic = SpanStyle("Helvetica-Oblique", 10.0, 0, False, True, False, "sans")
+    css = block_css(BlockGeo(0, (0, 0, 100, 20), [], base, {1: italic}))
+    assert css.count("@font-face") == 2
+    assert "NotoSans-Regular.ttf" in css and "NotoSans-Italic.ttf" in css
+    assert "Serif" not in css
+
+
+def test_best_scale_finds_nearly_the_largest_scale_that_fits():
+    from doctranslate.pdf.session import BlockGeo, SpanStyle
+    from doctranslate.pdf.writer import best_scale, block_css, needed_height
+
+    geo = BlockGeo(0, (0, 0, 200, 60), [], SpanStyle("Times", 10.0, 0, False, False, False, "serif"), {}, lines=4)
+    html, css = "<p>" + "LOREM IPSUM DOLOR SIT AMET " * 12 + "</p>", block_css(geo)
+    s = best_scale(html, css, 200, 60, 0.05)
+    assert s is not None and s < 1
+
+    def fits(x):
+        return needed_height(html, css, 200 / x) * x <= 60.01
+
+    assert fits(s)
+    assert not fits(min(1.0, s * 1.03))
+
+
+def test_erase_uses_one_rectangle_per_line(tmp_path):
+    src = simple_pdf(tmp_path)
+    _, session = read_pdf(src, "en", "fr")
+    for geo in session.geo.values():
+        assert len(geo.span_rects) <= geo.lines
+
+
+def test_writer_keeps_link_colour_and_adds_no_underline(tmp_path):
+    # MuPDF styles <a> blue and underlined, and ignores stylesheet rules (even color: inherit) for it;
+    # a block that is a link as a whole (a URL in a page header) must keep its own colour
+    doc = _new()
+    page = doc[0]
+    page.insert_text((72, 100), "www.example.org/reports", fontsize=11, fontname="helv", color=(0, 0.5, 0))
+    w = pymupdf.get_text_length("www.example.org/reports", "helv", 11)
+    page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(72, 91, 72 + w, 103), "uri": "https://example.org"})
+    out, _, _ = translate_by_hand(_save(doc, tmp_path / "hdr.pdf"), tmp_path)
+    page = pymupdf.open(out)[0]
+    sp = _first_span(out, "WWW.EXAMPLE")
+    assert sp["color"] == 0x008000
+    box = pymupdf.Rect(sp["bbox"]) + (0, 0, 0, 4)
+    assert not [d for d in page.get_drawings() if d["rect"].height < 2 and d["rect"].intersects(box)]
+    assert page.get_links()

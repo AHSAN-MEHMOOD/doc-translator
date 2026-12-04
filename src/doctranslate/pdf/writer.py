@@ -1,0 +1,236 @@
+"""PDF writer: erase the original text of translated blocks and set the translation in the same place."""
+
+from __future__ import annotations
+
+import functools
+import html as _html
+import logging
+from collections import defaultdict
+from pathlib import Path
+
+import pymupdf
+
+from doctranslate.inline import Atom, parse
+from doctranslate.model import BlockStatus, Document
+from doctranslate.pdf.fonts import font_archive, font_css, font_for
+from doctranslate.pdf.session import BlockGeo, OverflowEvent, PdfSession, SpanStyle
+
+log = logging.getLogger(__name__)
+
+REDACT_INSET = 1.0  # points trimmed off the top and bottom of each erased span (protects neighbouring lines)
+DEFAULT_LINE_HEIGHT = 1.2  # × size, for blocks that had a single line
+FIT_EPSILON = 0.01  # points
+SCALE_STEPS = 7  # bisection steps when searching a scale
+PLACE_MARGIN = 0.5  # points added below the measured height when inserting
+WORD_SLACK = 2.0  # points kept free beside the widest word (body margin, rounding)
+
+
+def _hex(color: int) -> str:
+    return f"#{color & 0xFFFFFF:06x}"
+
+
+def _style_css(st: SpanStyle, base: SpanStyle) -> str:
+    parts = []
+    if st.family != base.family:
+        parts.append(f"font-family: ds-{st.family}")
+    if st.bold != base.bold:
+        parts.append(f"font-weight: {'bold' if st.bold else 'normal'}")
+    if st.italic != base.italic:
+        parts.append(f"font-style: {'italic' if st.italic else 'normal'}")
+    if st.color != base.color:
+        parts.append(f"color: {_hex(st.color)}")
+    if st.superscript:
+        parts.append(f"vertical-align: super; font-size: {st.size:g}px")
+    elif abs(st.size - base.size) > 0.25:
+        parts.append(f"font-size: {st.size:g}px")
+    return "; ".join(parts)
+
+
+def _link(uri: str, color: int, inner: str) -> str:
+    # MuPDF draws <a> blue and underlined and ignores stylesheet rules for it; only an inline style wins
+    return f'<a href="{_html.escape(uri)}" style="color: {_hex(color)}; text-decoration: none">{inner}</a>'
+
+
+def build_html(target: str, geo: BlockGeo) -> str:
+    """HTML for the tagged translation; each tag group gets the style its source span had."""
+    out = []
+    for chunk in parse(target):
+        if isinstance(chunk, Atom):
+            continue  # PDF blocks carry no atoms
+        text = _html.escape(chunk.text, quote=False)
+        st = geo.groups.get(chunk.group) if chunk.group is not None else None
+        if st is None:
+            out.append(text)
+            continue
+        css = _style_css(st, geo.base)
+        piece = f'<span style="{css}">{text}</span>' if css else text
+        if st.link and st.link != geo.base.link:
+            piece = _link(st.link, st.color, piece)
+        out.append(piece)
+    body = "".join(out)
+    if geo.base.link:
+        body = _link(geo.base.link, geo.base.color, body)
+    return f"<p>{body}</p>"
+
+
+def _faces(geo: BlockGeo) -> frozenset[tuple[str, bool, bool]]:
+    return frozenset((st.family, st.bold, st.italic) for st in [geo.base, *geo.groups.values()])
+
+
+def block_css(geo: BlockGeo, line_height: float | None = None) -> str:
+    b = geo.base
+    lh = line_height or (geo.line_height if geo.lines > 1 else DEFAULT_LINE_HEIGHT)
+    return font_css(_faces(geo)) + (
+        "\nbody {margin: 0}"
+        f"\np {{margin: 0; padding: 0; font-family: ds-{b.family}; font-size: {b.size:g}px; color: {_hex(b.color)};"
+        f" text-align: {geo.align}; line-height: {lh:g}; font-weight: {'bold' if b.bold else 'normal'};"
+        f" font-style: {'italic' if b.italic else 'normal'}}}"
+    )
+
+
+@functools.cache
+def _baseline_offset(family: str, bold: bool, italic: bool, line_height: float) -> float:
+    """Distance from the top of a line box to the baseline, per unit of font size (measured once)."""
+    probe = pymupdf.open()
+    page = probe.new_page()
+    geo = BlockGeo(0, (0, 0, 0, 0), [], SpanStyle("", 100.0, 0, bold, italic, False, family), {}, lines=2,
+                   line_height=line_height)
+    page.insert_htmlbox(pymupdf.Rect(0, 0, 500, 500), "<p>H</p>", css=block_css(geo), archive=font_archive())
+    spans = [s for b in page.get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]]
+    return spans[0]["origin"][1] / 100.0 if spans else 0.9
+
+
+def line_height_for(geo: BlockGeo) -> float:
+    return geo.line_height if geo.lines > 1 else DEFAULT_LINE_HEIGHT
+
+
+def text_rect(geo: BlockGeo, line_height: float | None = None, scale: float = 1.0) -> pymupdf.Rect:
+    """Where the translation goes: the original lines' area, with the first baseline of text set at ``scale``
+    on the original first baseline."""
+    lh = line_height or line_height_for(geo)
+    size = geo.base.size
+    x0 = min(r[0] for r in geo.span_rects) if geo.span_rects else geo.box[0]
+    if not geo.marker:
+        x0 = min(x0, geo.box[0])
+    baseline = geo.baseline if geo.baseline is not None else geo.box[1] + 0.8 * size
+    y0 = baseline - _baseline_offset(geo.base.family, geo.base.bold, geo.base.italic, round(lh, 2)) * size * scale
+    y1 = max(y0 + geo.lines * lh * size, geo.box[3])
+    return pymupdf.Rect(x0, y0, geo.box[2] + 1, y1)
+
+
+def needed_height(html: str, css: str, width: float) -> float:
+    """Height the HTML takes when laid out at full size in the given width."""
+    story = pymupdf.Story(html, user_css="body {margin:1px;}" + css, archive=font_archive())
+    fit = story.fit_height(width)
+    return fit.filled[3] if fit.big_enough else float("inf")
+
+
+def widest_word(target: str, geo: BlockGeo) -> float:
+    """Width of the longest word at full size: a word cannot wrap, so the text must shrink until it fits."""
+    widest = 0.0
+    for chunk in parse(target):
+        if isinstance(chunk, Atom):
+            continue
+        st = geo.groups.get(chunk.group, geo.base) if chunk.group is not None else geo.base
+        font = font_for(st.family, st.bold or geo.base.bold, st.italic)
+        for word in chunk.text.split():
+            widest = max(widest, font.text_length(word, fontsize=st.size))
+    return widest
+
+
+def best_scale(html: str, css: str, width: float, height: float, scale_min: float, word: float = 0.0
+               ) -> float | None:
+    """Largest scale in [scale_min, 1] at which the HTML fits width × height (to within 1/2**SCALE_STEPS of
+    the bracket), or None. ``word``: width of the widest word at full size.
+
+    Each layout costs milliseconds, so the search starts from an estimate: at scale s the text takes about
+    s² of its full-size height (the lines are s times as tall and s times as many), and a word must fit."""
+
+    def fits(scale: float) -> bool:
+        if word * scale > width - WORD_SLACK:
+            return False
+        return needed_height(html, css, width / scale) * scale <= height + FIT_EPSILON
+
+    full = needed_height(html, css, width)
+    if full <= height + FIT_EPSILON and word <= width - WORD_SLACK:
+        return 1.0
+    guess = (height / full) ** 0.5 if full > 0 else 1.0
+    if word > 0:
+        guess = min(guess, (width - WORD_SLACK) / word)
+    guess = min(max(guess, scale_min), 1.0)
+    if fits(guess):
+        lo, hi = guess, min(1.0, guess * 1.15)
+        if hi > lo and fits(hi):
+            lo, hi = hi, 1.0
+    else:
+        lo, hi = max(scale_min, guess * 0.85), guess
+        if not fits(lo):
+            if lo <= scale_min or not fits(scale_min):
+                return None
+            lo, hi = scale_min, lo
+    for _ in range(SCALE_STEPS):
+        if hi - lo < 0.005:
+            break
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if fits(mid) else (lo, mid)
+    return lo
+
+
+def place(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str, scale: float) -> tuple[pymupdf.Rect, float]:
+    """Insert the HTML at (about) the given scale, top-left at rect's. Returns the rect used and the scale.
+
+    The box handed to insert_htmlbox is the measured height plus a margin: PyMuPDF's own fit search can accept
+    a box that is an exact multiple of the line height and silently drop the lines that follow."""
+    height = needed_height(html, css, rect.width / scale) * scale + PLACE_MARGIN
+    used = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height)
+    spare, got = page.insert_htmlbox(used, html, css=css, scale_low=scale * 0.98, archive=font_archive())
+    if spare < 0:  # should not happen after measuring; never lose text
+        spare, got = page.insert_htmlbox(used, html, css=css, scale_low=0, archive=font_archive())
+    return used, got
+
+
+def _erase(page: pymupdf.Page, geos: list[BlockGeo]) -> None:
+    boxes = [pymupdf.Rect(g.box) for g in geos]
+    for link in page.get_links():
+        if any(link["from"].intersects(b) for b in boxes):
+            page.delete_link(link)  # re-created by insert_htmlbox from the <a> tags
+    for g in geos:
+        for r in g.span_rects:
+            rr = pymupdf.Rect(r)
+            rr.y0 += REDACT_INSET
+            rr.y1 -= REDACT_INSET
+            if not rr.is_empty:
+                page.add_redact_annot(rr)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+                          text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+
+
+def write_block(page: pymupdf.Page, block_id: str, target: str, geo: BlockGeo, session: PdfSession) -> None:
+    html, css = build_html(target, geo), block_css(geo)
+    rect = text_rect(geo)
+    word = widest_word(target, geo)
+    scale = best_scale(html, css, rect.width, rect.height, 0.05, word) or 0.05
+    if scale < 1.0:
+        session.overflow.append(OverflowEvent(block_id, geo.page + 1, "forced", round(scale, 3)))
+    if scale < 1.0:
+        rect = text_rect(geo, scale=scale)
+    place(page, rect, html, css, scale)
+
+
+def write_pdf(doc: Document, session: PdfSession, out_path: Path) -> None:
+    pdf = pymupdf.open(session.path)
+    by_page: dict[int, list] = defaultdict(list)
+    for b in doc.blocks:
+        if b.status == BlockStatus.TRANSLATED and b.target is not None and b.id in session.geo:
+            by_page[session.geo[b.id].page].append(b)
+    for pno in sorted(by_page):
+        page = pdf[pno]
+        blocks = by_page[pno]
+        _erase(page, [session.geo[b.id] for b in blocks])
+        for b in blocks:
+            write_block(page, b.id, b.target, session.geo[b.id], session)
+    session.pages_out = pdf.page_count
+    pdf.subset_fonts()
+    pdf.save(out_path, garbage=3, deflate=True)
+    pdf.close()
+    log.info("wrote %d translated blocks on %d pages", sum(len(v) for v in by_page.values()), len(by_page))

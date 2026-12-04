@@ -8,6 +8,7 @@ from pathlib import Path
 import pymupdf
 
 from doctranslate.model import Block, BlockStatus, Document
+from doctranslate.pdf.classify import body_size, classify
 from doctranslate.pdf.extract import EncryptedPdfError, Line, page_lines, preflight
 from doctranslate.pdf.group import RawBlock, align_of, group_lines, line_height_of, to_tagged, unreadable
 from doctranslate.pdf.session import BlockGeo, Box, PdfSession
@@ -24,13 +25,24 @@ def _inside_any(line: Line, boxes: list[Box]) -> bool:
     return any(pymupdf.Rect(b).contains(centre) for b in boxes)
 
 
-def _table_cells(page: pymupdf.Page) -> list[Box]:
+def _tables(page: pymupdf.Page) -> tuple[list[Box], list[Box]]:
+    """(cell boxes, table boxes) of the page."""
     try:
         tables = page.find_tables().tables
     except Exception:  # table detection is a heuristic; never let it stop the read
         log.warning("table detection failed on page %d", page.number + 1)
-        return []
-    return [tuple(c) for t in tables for c in t.cells if c]
+        return [], []
+    return [tuple(c) for t in tables for c in t.cells if c], [tuple(t.bbox) for t in tables]
+
+
+def _short_rules(page: pymupdf.Page) -> list[Box]:
+    """Thin horizontal lines narrower than half the page (footnote separators and the like)."""
+    out = []
+    for d in page.get_drawings():
+        r = d["rect"]
+        if r.height <= 2 and 10 < r.width < page.rect.width / 2:
+            out.append(tuple(r))
+    return out
 
 
 def reading_order(blocks: list[RawBlock], page_width: float) -> list[RawBlock]:
@@ -62,35 +74,49 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
     session = PdfSession(path=Path(path), page_count=pdf.page_count, scanned_pages=scanned)
     doc = Document(format="pdf", source_lang=source_lang, target_lang=target_lang)
 
+    pages: list[list[RawBlock]] = []
+    page_rects: list[pymupdf.Rect] = []
+    objects: list[list[Box]] = []
+    rules: list[list[Box]] = []
     for page in pdf:
+        page_rects.append(page.rect)
         if page.number + 1 in scanned:
+            pages.append([]), objects.append([]), rules.append([])
             continue
         area = abs(page.rect)
-        # text over a figure is kept; text over a large (background) picture is ordinary text
         page_text = page_lines(page)
-        images = [tuple(i["bbox"]) for i in page.get_image_info()
-                  if abs(pymupdf.Rect(i["bbox"]) & page.rect) < FIGURE_MAX_AREA * area]
-        images = [b for b in images if sum(_inside_any(ln, [b]) for ln in page_text) <= FIGURE_MAX_LINES]
+        all_images = [tuple(i["bbox"]) for i in page.get_image_info()]
+        # text over a figure is kept; text over a large (background) picture or a story panel is ordinary text
+        figures = [b for b in all_images if abs(pymupdf.Rect(b) & page.rect) < FIGURE_MAX_AREA * area
+                   and sum(_inside_any(ln, [b]) for ln in page_text) <= FIGURE_MAX_LINES]
         lines: list[Line] = []
         for ln in page_text:
             if not ln.horizontal:
                 session.kept["rotated"] += 1
-            elif _inside_any(ln, images):
+            elif _inside_any(ln, figures):
                 session.kept["in_image"] += 1
             else:
                 lines.append(ln)
-        raw = group_lines(lines, _table_cells(page), page.number)
-        for n, rb in enumerate(reading_order(raw, page.rect.width)):
+        cells, table_boxes = _tables(page)
+        pages.append(reading_order(group_lines(lines, cells, page.number), page.rect.width))
+        objects.append(all_images + table_boxes)
+        rules.append(_short_rules(page))
+
+    classify(pages, page_rects, body_size(pages), objects, rules)
+
+    for pno, blocks in enumerate(pages):
+        width = page_rects[pno].width
+        for n, rb in enumerate(blocks):
             tagged, base, groups, rects = to_tagged(rb)
             if not tagged:
                 continue
-            block = Block(id=f"p{page.number + 1}-b{n}", kind=rb.kind, source=tagged, level=rb.level)
+            block = Block(id=f"p{pno + 1}-b{n}", kind=rb.kind, source=tagged, level=rb.level)
             if unreadable(rb.text):
                 block.status, block.target, block.error = BlockStatus.FAILED, tagged, "unreadable source text"
             doc.blocks.append(block)
             session.geo[block.id] = BlockGeo(
-                page=page.number, box=rb.bbox, span_rects=rects, base=base, groups=groups,
-                align=align_of(rb, page.rect.width), line_height=line_height_of(rb), marker=rb.marker,
+                page=pno, box=rb.bbox, span_rects=rects, base=base, groups=groups,
+                align=align_of(rb, width), line_height=line_height_of(rb), marker=rb.marker,
             )
     pdf.close()
     log.info("read %d blocks from %d pages (%d scanned)", len(doc.blocks), session.page_count, len(scanned))

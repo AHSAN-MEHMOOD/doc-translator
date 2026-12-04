@@ -242,3 +242,28 @@ def sidebar_pdf(tmp_path: Path) -> Path:
                            "of the page and", "keeps going on", "for many lines."], size=10)
     _lines(page, 200, 100, PARA_1, size=9)
     return _save(doc, path)
+
+
+def captions_footnotes_pdf(tmp_path: Path) -> Path:
+    """Body text, a picture with a caption under it, and a footnote under a short rule."""
+    path = tmp_path / "captions_footnotes.pdf"
+    doc = _new()
+    page = doc[0]
+    _lines(page, 72, 100, PARA_1)
+    page.insert_image(pymupdf.Rect(72, 200, 300, 350), pixmap=_gray_pixmap(), keep_proportion=False)
+    page.insert_text((72, 368), "Figure 1: Water points built in 2024", fontsize=10)
+    _lines(page, 72, 420, PARA_2)
+    page.draw_line((72, 740), (200, 740), width=0.5)
+    page.insert_text((72, 755), "1 Source: district water office records for the year.", fontsize=8)
+    return _save(doc, path)
+
+
+def alternating_header_pdf(tmp_path: Path, n: int = 5) -> Path:
+    """Running header whose parts swap sides on even and odd pages (as in UN documents)."""
+    path = tmp_path / "alternating.pdf"
+    doc = _new(n)
+    for i, page in enumerate(doc, start=1):
+        page.insert_text((72, 40), "A/RES/70/1 Transforming our world" if i % 2 else "Transforming our world A/RES/70/1",
+                         fontsize=9)
+        _lines(page, 72, 120, [f"Body paragraph on page {i} with enough words to be a paragraph."])
+    return _save(doc, path)

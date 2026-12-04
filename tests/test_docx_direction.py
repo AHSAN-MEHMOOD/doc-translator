@@ -142,6 +142,41 @@ def test_untranslated_paragraphs_direction_untouched(tmp_path):
     assert not _ppr_flag(p, "w:bidi") and all(not is_on((_rpr(r) or p._p).find(qn("w:rtl"))) for r in p.runs)
 
 
+def test_skipped_paragraphs_follow_target_direction(tmp_path):
+    d = docx.Document()
+    d.add_paragraph("Annual licence")
+    d.add_paragraph("250,000")
+    path = tmp_path / "num.docx"
+    d.save(path)
+    doc, s = read_docx(path, "en", "ur")
+    _set(doc.blocks[0], "سالانہ لائسنس")
+    doc.blocks[1].status, doc.blocks[1].target = BlockStatus.SKIPPED, doc.blocks[1].source
+    out = tmp_path / "out.docx"
+    write_docx(doc, s, out)
+    assert _ppr_flag(_para(docx.Document(out), "250,000"), "w:bidi")
+
+
+def test_rtl_target_replaces_theme_complex_script_fonts_in_styles(tmp_path):
+    doc, s = read_docx(simple_doc(tmp_path), "en", "ur")
+    _set(_block(doc, "Title text"), "عنوان")
+    out = tmp_path / "out.docx"
+    write_docx(doc, s, out)
+    styles = docx.Document(out).styles.element
+    fonts = list(styles.iter(qn("w:rFonts")))
+    assert fonts and all(f.get(qn("w:cstheme")) is None for f in fonts)
+    heading = next(st for st in styles.iter(qn("w:style")) if st.get(qn("w:styleId")) == "Heading1")
+    assert heading.find(f".//{qn('w:rFonts')}").get(qn("w:cs")) == "Noto Nastaliq Urdu"
+
+
+def test_ltr_target_leaves_style_fonts_alone(tmp_path):
+    doc, s = read_docx(simple_doc(tmp_path), "en", "fr")
+    _set(_block(doc, "Title text"), "Titre")
+    out = tmp_path / "out.docx"
+    write_docx(doc, s, out)
+    styles = docx.Document(out).styles.element
+    assert any(f.get(qn("w:cstheme")) for f in styles.iter(qn("w:rFonts")))
+
+
 def test_textbox_inner_runs_are_handled_by_their_own_block(tmp_path):
     doc, s = read_docx(rich_doc(tmp_path), "en", "ur")
     owner = _block(doc, "Before box")

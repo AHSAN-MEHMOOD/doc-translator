@@ -116,11 +116,28 @@ def _apply_run(r: etree._Element, tgt: Language) -> None:
         lang.set(qn("w:val"), tgt.docx_lang)
 
 
+def _replace_theme_cs_fonts(session: DocxSession, font: str) -> None:
+    """Theme complex-script fonts (w:cstheme) in styles override the font set on runs; pin them to `font`."""
+    styles = session.docx.styles.element
+    for rfonts in styles.iter(qn("w:rFonts")):
+        if rfonts.get(qn("w:cstheme")) is not None:
+            del rfonts.attrib[qn("w:cstheme")]
+            rfonts.set(qn("w:cs"), font)
+    for style in styles.iter(qn("w:style")):
+        rfonts = style.find(f"{qn('w:rPr')}/{qn('w:rFonts')}")
+        if rfonts is not None and rfonts.get(qn("w:cs")) is None:
+            rfonts.set(qn("w:cs"), font)
+
+
 def apply_direction(doc: Document, session: DocxSession, src: Language, tgt: Language) -> None:
+    """Direction for TRANSLATED and SKIPPED blocks (skipped ones are numbers/symbols that sit in the
+    translated layout); FAILED blocks keep their source text, so they keep their source direction."""
     flip = src.rtl != tgt.rtl
+    if tgt.rtl and tgt.docx_cs_font and any(b.status == BlockStatus.TRANSLATED for b in doc.blocks):
+        _replace_theme_cs_fonts(session, tgt.docx_cs_font)
     tables: dict[int, etree._Element] = {}
     for block in doc.blocks:
-        if block.status != BlockStatus.TRANSLATED:
+        if block.status not in (BlockStatus.TRANSLATED, BlockStatus.SKIPPED):
             continue
         p = session.handles[block.id].p
         if flip:

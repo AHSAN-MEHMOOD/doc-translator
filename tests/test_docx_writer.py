@@ -40,9 +40,11 @@ def test_writer_keeps_untranslated_blocks_byte_identical(tmp_path):
     failed, skipped = _block(doc, "Plain paragraph"), _block(doc, "Bullet one")
     failed.status, failed.target = BlockStatus.FAILED, failed.source
     skipped.status, skipped.target = BlockStatus.SKIPPED, skipped.source
-    before = [etree.tostring(s.handles[b.id].p) for b in (failed, skipped)]
+    before = etree.tostring(s.handles[failed.id].p)
     write_docx(doc, s, tmp_path / "out.docx")
-    assert [etree.tostring(s.handles[b.id].p) for b in (failed, skipped)] == before
+    assert etree.tostring(s.handles[failed.id].p) == before  # failed: untouched, incl. direction
+    skipped_texts = [t.text for t in s.handles[skipped.id].p.iter(qn("w:t"))]
+    assert skipped_texts == ["Bullet one"]  # skipped: text untouched (direction may follow target)
 
 
 def test_writer_preserves_hyperlink_target(tmp_path):

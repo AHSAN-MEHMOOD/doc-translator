@@ -1,0 +1,73 @@
+"""QA report written next to every translated file."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+
+from doctranslate.inline import plain_text
+from doctranslate.languages import RTL_CHAR_RE, Language
+from doctranslate.model import BlockStatus, Document
+from doctranslate.translate.engine import EngineStats
+
+_PREVIEW = 80
+
+
+@dataclass
+class QAReport:
+    total: int
+    translated: int
+    skipped: int
+    failed: int
+    cached: int
+    input_tokens: int
+    output_tokens: int
+    issues: list[dict] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self), ensure_ascii=False, indent=2)
+
+
+def _letters(text: str) -> bool:
+    return any(ch.isalpha() for ch in text)
+
+
+def build_report(doc: Document, stats: EngineStats, tgt: Language, warnings: list[str]) -> QAReport:
+    issues: list[dict] = []
+    for b in doc.blocks:
+        src_plain = plain_text(b.source)
+
+        def add(kind: str, detail: str) -> None:
+            issues.append({
+                "block_id": b.id, "kind": b.kind.value, "type": kind, "detail": detail,
+                "preview": src_plain[:_PREVIEW],
+            })
+
+        if b.status == BlockStatus.FAILED:
+            add("failed", b.error or "unknown error")
+            continue
+        if b.status != BlockStatus.TRANSLATED or b.target is None:
+            continue
+        tgt_plain = plain_text(b.target)
+        if b.target == b.source and _letters(src_plain):
+            add("unchanged", "translation is identical to the source")
+            continue
+        if not _letters(tgt_plain):
+            continue
+        has_rtl = bool(RTL_CHAR_RE.search(tgt_plain))
+        if tgt.rtl and not has_rtl:
+            add("no_target_script", f"no {tgt.name} letters in the translation")
+        elif not tgt.rtl and has_rtl:
+            add("no_target_script", f"right-to-left letters remain in the {tgt.name} translation")
+    return QAReport(
+        total=len(doc.blocks),
+        translated=sum(b.status == BlockStatus.TRANSLATED for b in doc.blocks),
+        skipped=sum(b.status == BlockStatus.SKIPPED for b in doc.blocks),
+        failed=sum(b.status == BlockStatus.FAILED for b in doc.blocks),
+        cached=stats.cached,
+        input_tokens=stats.input_tokens,
+        output_tokens=stats.output_tokens,
+        issues=issues,
+        warnings=list(warnings),
+    )

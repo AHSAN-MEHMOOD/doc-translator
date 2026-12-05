@@ -234,6 +234,24 @@ def unreadable(text: str) -> bool:
     return bad > UNREADABLE_BAD_SHARE * len(chars) or ctrl >= UNREADABLE_CTRL_SHARE * len(text)
 
 
+_BAD_RUN_RE = re.compile("[�-]{2,}")  # two or more unmapped / private-use glyphs in a row
+SPAN_MIN_CHARS = 4  # shorter spans (an icon, a check mark) are judged only with their block
+
+
+def unreadable_block(rb: RawBlock) -> bool:
+    """The block's text, or any one span of it, is not real text. One broken span inside a long readable
+    paragraph keeps the block's share of bad characters low, yet the model would turn it into nonsense."""
+    if unreadable(rb.text):
+        return True
+    for ln in rb.lines:
+        for sp in ln.spans:
+            if _BAD_RUN_RE.search(sp.text):
+                return True
+            if sum(not c.isspace() for c in sp.text) >= SPAN_MIN_CHARS and unreadable(sp.text):
+                return True
+    return False
+
+
 def align_of(rb: RawBlock, page_width: float, rtl: bool = False) -> str:
     """Alignment measured from the line extents; a single line follows its script's direction unless it is
     centred on the page."""

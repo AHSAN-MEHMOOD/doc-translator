@@ -16,7 +16,7 @@ from doctranslate.pdf.extract import (
     preflight,
 )
 from doctranslate.pdf.fonts import font_for
-from doctranslate.pdf.group import RawBlock, align_of, group_lines, line_height_of, to_tagged, unreadable
+from doctranslate.pdf.group import RawBlock, align_of, group_lines, line_height_of, to_tagged, unreadable_block
 from doctranslate.pdf.rtl import is_rtl_text
 from doctranslate.pdf.session import BlockGeo, Box, PdfSession
 
@@ -183,7 +183,7 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
             if not tagged:
                 continue
             block = Block(id=f"p{pno + 1}-b{n}", kind=rb.kind, source=tagged, level=rb.level)
-            if unreadable(rb.text):
+            if unreadable_block(rb):
                 block.status, block.target, block.error = BlockStatus.FAILED, tagged, "unreadable source text"
             doc.blocks.append(block)
             session.geo[block.id] = BlockGeo(

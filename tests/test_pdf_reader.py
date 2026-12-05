@@ -264,3 +264,17 @@ def test_row_pieces_are_not_joined_across_a_cell_border(tmp_path):
     page.insert_text((158, 100), "Ahmed Khan of Lahore", fontsize=11, fontname="helv")
     page = pymupdf.open(_save(doc, tmp_path / "cells.pdf"))[0]
     assert [ln.text.strip() for ln in page_lines(page)] == ["Applicant name", "Ahmed Khan of Lahore"]
+
+
+GOOD = " This paragraph is ordinary text that reads normally and goes on for a while longer than that."
+
+
+def test_one_unmapped_span_makes_the_block_unreadable():
+    # a phrase in a font without a Unicode map, inside a long readable paragraph: the block share stays low,
+    # but sending the garbage to the model would print nonsense in its place
+    from doctranslate.pdf.group import unreadable_block
+    for garbage in ("����", "", "*O\x03SKVZ\x03LWK"):
+        line = Line([_span(garbage, "Broken", 72), _span(GOOD, "Helvetica", 120)], (72, 90, 500, 102), True, 0)
+        assert unreadable_block(RawBlock(0, [line])), repr(garbage)
+    one_icon = Line([_span("", "Icons", 72), _span(GOOD, "Helvetica", 80)], (72, 90, 500, 102), True, 0)
+    assert not unreadable_block(RawBlock(0, [one_icon]))

@@ -11,18 +11,8 @@ import os
 import sys
 from pathlib import Path
 
-from doctranslate.docx.reader import read_docx
-from doctranslate.docx.writer import write_docx
-from doctranslate.glossary import load_glossary
 from doctranslate.languages import UnknownLanguageError, get_language
-from doctranslate.profiles import UnknownProfileError, load_profile
-from doctranslate.qa import build_report
-from doctranslate.translate.cache import TranslationCache
-from doctranslate.translate.engine import TranslationEngine
-
-
-class UsageError(Exception):
-    pass
+from doctranslate.pipeline import UsageError, translate_file  # noqa: F401  (UsageError re-exported)
 
 
 def load_dotenv(path: Path = Path(".env")) -> None:
@@ -76,67 +66,38 @@ def _provider(args, tgt):
 
 def _translate(args) -> int:
     src_path: Path = args.input
-    if not src_path.is_file():
-        raise UsageError(f"input file not found: {src_path}")
     suffix = src_path.suffix.lower()
-    if suffix not in (".docx", ".pdf"):
-        raise UsageError(f"unsupported file type {suffix!r}; supported: .docx, .pdf")
-    is_pdf = suffix == ".pdf"
-    try:
-        src, tgt = get_language(args.source), get_language(args.target)
-        profile = load_profile(args.profile)
-        glossary = load_glossary(args.glossary) if args.glossary else None
-    except (UnknownLanguageError, UnknownProfileError, ValueError, OSError) as e:
-        raise UsageError(str(e)) from None
-    if is_pdf and tgt.rtl:
-        raise UsageError("PDF output in Urdu/Arabic arrives in M3; use a .docx input or an LTR target")
-    out: Path = args.output or src_path.with_name(f"{src_path.stem}.{tgt.code}{suffix}")
-
-    if is_pdf:
-        from doctranslate.pdf.extract import EncryptedPdfError, ScannedPdfError
-        from doctranslate.pdf.reader import read_pdf
-
+    out: Path = args.output or src_path.with_name(f"{src_path.stem}.{args.target}{suffix}")
+    if args.output is None and src_path.is_file() and suffix in (".docx", ".pdf"):
         try:
-            doc, session = read_pdf(src_path, src.code, tgt.code)
-        except (ScannedPdfError, EncryptedPdfError) as e:
-            raise UsageError(str(e)) from None
-    else:
-        doc, session = read_docx(src_path, src.code, tgt.code)
-    provider = _provider(args, tgt)
+            out = src_path.with_name(f"{src_path.stem}.{get_language(args.target).code}{suffix}")
+        except UnknownLanguageError:
+            pass  # reported by the pipeline
 
-    if args.cache != ":memory:":
-        Path(args.cache).parent.mkdir(parents=True, exist_ok=True)
-    cache = TranslationCache(args.cache)
+    def started(info) -> None:
+        print(f"{src_path.name}: {info.blocks} {info.unit}, {info.source_name} -> {info.target_name}, "
+              f"profile {info.profile_name}", file=sys.stderr)
 
-    unit = "blocks" if is_pdf else "paragraphs"
-    print(f"{src_path.name}: {len(doc.blocks)} {unit}, {src.name} -> {tgt.name}, profile {profile.name}", file=sys.stderr)
-    engine = TranslationEngine(provider, profile, src, tgt, glossary=glossary, cache=cache)
-    stats = engine.translate_document(
-        doc, progress=lambda done, total: print(f"\rtranslated {done}/{total}", end="", file=sys.stderr)
-    )
-    print(file=sys.stderr)
-    if is_pdf:
-        from doctranslate.pdf.writer import write_pdf
+    def progress(phase: str, done: int, total: int) -> None:
+        if phase == "translating" and total:
+            print(f"\rtranslated {done}/{total}", end="", file=sys.stderr)
+        elif phase == "writing":
+            print(file=sys.stderr)
 
-        write_pdf(doc, session, out)
-        report = build_report(doc, stats, tgt, session.warnings, glossary, pdf_info=session.qa_info())
-    else:
-        write_docx(doc, session, out)
-        report = build_report(doc, stats, tgt, session.warnings, glossary, session.locked_text)
-    qa_path = out.with_name(out.name + ".qa.json")
-    qa_path.write_text(report.to_json(), encoding="utf-8")
-    cache.close()
-
+    result = translate_file(src_path, out, args.source, args.target, lambda tgt: _provider(args, tgt),
+                            profile=args.profile, glossary=args.glossary, cache=args.cache, progress=progress,
+                            on_start=started)
+    report = result.report
     print(
-        f"wrote {out}\n"
+        f"wrote {result.output}\n"
         f"  translated {report.translated}, skipped {report.skipped}, failed {report.failed}, "
         f"from cache {report.cached}; tokens in {report.input_tokens} / out {report.output_tokens}\n"
-        f"  QA: {len(report.issues)} issue(s), {len(report.warnings)} warning(s) -> {qa_path}",
+        f"  QA: {len(report.issues)} issue(s), {len(report.warnings)} warning(s) -> {result.qa_path}",
         file=sys.stderr,
     )
-    if report.failed and not report.translated:
-        first = next(b.error for b in doc.blocks if b.status.value == "failed")
-        print(f"error: no paragraph could be translated ({first}); the output is an untranslated copy", file=sys.stderr)
+    if result.nothing_translated:
+        print(f"error: no paragraph could be translated ({result.first_error}); the output is an untranslated copy",
+              file=sys.stderr)
         return 3
     return 0
 

@@ -162,8 +162,26 @@ def ocr_layer_pdf(tmp_path: Path) -> Path:
     return _save(doc, path)
 
 
-def rotated_page_pdf(tmp_path: Path) -> Path:
-    path = tmp_path / "rotated_page.pdf"
+def rotated_page_pdf(tmp_path: Path, rotation: int = 90) -> Path:
+    """A landscape page as pdflscape or a viewer's "rotate and save" makes it: /Rotate 90 (or 270), with the
+    text drawn turned the other way so that it reads upright on screen."""
+    path = tmp_path / f"rotated_page_{rotation}.pdf"
+    doc = _new()
+    page = doc[0]
+    x, y = (100.0, 700.0) if rotation == 90 else (100.0, 100.0)
+    for line in PARA_1:
+        page.insert_text((x, y) if rotation == 90 else (x, y), line, fontsize=11, fontname="helv", rotate=rotation)
+        if rotation == 90:
+            x += 11 * 1.3
+        else:
+            x -= 11 * 1.3
+    page.set_rotation(rotation)
+    return _save(doc, path)
+
+
+def sideways_text_pdf(tmp_path: Path) -> Path:
+    """/Rotate 90 page whose text was drawn for the unrotated page: on screen it runs top to bottom."""
+    path = tmp_path / "sideways.pdf"
     doc = _new()
     page = doc[0]
     _lines(page, 72, 100, PARA_1)

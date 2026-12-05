@@ -35,6 +35,11 @@ def _inside_any(line: Line, boxes: list[Box]) -> bool:
     return any(pymupdf.Rect(b).contains(centre) for b in boxes)
 
 
+def _on_screen(page: pymupdf.Page, box) -> Box:
+    """Unrotated page space (images, drawings, tables) -> screen coordinates, where the text lines are."""
+    return tuple(pymupdf.Rect(box) * page.rotation_matrix) if page.rotation else tuple(box)
+
+
 def _tables(page: pymupdf.Page) -> tuple[list[Box], list[Box]]:
     """(cell boxes, table boxes) of the page."""
     try:
@@ -42,14 +47,15 @@ def _tables(page: pymupdf.Page) -> tuple[list[Box], list[Box]]:
     except Exception:  # table detection is a heuristic; never let it stop the read
         log.warning("table detection failed on page %d", page.number + 1)
         return [], []
-    return [tuple(c) for t in tables for c in t.cells if c], [tuple(t.bbox) for t in tables]
+    return ([_on_screen(page, c) for t in tables for c in t.cells if c],
+            [_on_screen(page, t.bbox) for t in tables])
 
 
 def _short_rules(page: pymupdf.Page) -> list[Box]:
     """Thin horizontal lines narrower than half the page (footnote separators and the like)."""
     out = []
     for d in page.get_drawings():
-        r = d["rect"]
+        r = pymupdf.Rect(_on_screen(page, d["rect"]))
         if r.height <= 2 and 10 < r.width < page.rect.width / 2:
             out.append(tuple(r))
     return out
@@ -58,14 +64,15 @@ def _short_rules(page: pymupdf.Page) -> list[Box]:
 def _h_edges(page: pymupdf.Page) -> list[Box]:
     """Every horizontal line drawn on the page: rules, and the top and bottom edges of boxes."""
     out: list[Box] = []
+    m = page.rotation_matrix if page.rotation else pymupdf.Identity  # to screen coordinates
     for d in page.get_drawings():
         for item in d["items"]:
             if item[0] == "l":
-                a, b = item[1], item[2]
+                a, b = item[1] * m, item[2] * m
                 if abs(a.y - b.y) < 1 and abs(a.x - b.x) > 5:
                     out.append((min(a.x, b.x), a.y - 0.5, max(a.x, b.x), a.y + 0.5))
             elif item[0] == "re":
-                r = item[1]
+                r = pymupdf.Rect(item[1]) * m
                 if r.width > 5:
                     out.append((r.x0, r.y0 - 0.5, r.x1, r.y0 + 0.5))
                     out.append((r.x0, r.y1 - 0.5, r.x1, r.y1 + 0.5))
@@ -137,7 +144,7 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
             continue
         area = abs(page.rect)
         page_text = page_lines(page)
-        all_images = [tuple(i["bbox"]) for i in page.get_image_info()]
+        all_images = [_on_screen(page, i["bbox"]) for i in page.get_image_info()]
         # text over a figure is kept; text over a large (background) picture or a story panel is ordinary text
         figures = [b for b in all_images if abs(pymupdf.Rect(b) & page.rect) < FIGURE_MAX_AREA * area
                    and sum(_inside_any(ln, [b]) for ln in page_text) <= FIGURE_MAX_LINES]

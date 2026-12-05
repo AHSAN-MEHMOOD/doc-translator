@@ -14,6 +14,7 @@ import pymupdf
 
 from doctranslate.inline import Atom, parse
 from doctranslate.model import BlockStatus, Document
+from doctranslate.pdf.links import restore as restore_links
 from doctranslate.pdf.fonts import font_archive, font_css, font_for
 from doctranslate.pdf.session import BlockGeo, Box, OverflowEvent, PdfSession, SpanStyle
 
@@ -202,25 +203,35 @@ def place(page: pymupdf.Page, rect: pymupdf.Rect, html: str, css: str) -> pymupd
     a box that is an exact multiple of the line height and silently drop the lines that follow. scale_low=1
     keeps insert_htmlbox from choosing a size of its own."""
     height = needed_height(html, css, rect.width)
-    box = pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height + PLACE_MARGIN)
-    spare, _ = page.insert_htmlbox(box, html, css=css, scale_low=1, archive=font_archive())
+    box = _unrotated(page, pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height + PLACE_MARGIN))
+    spare, _ = page.insert_htmlbox(box, html, css=css, scale_low=1, rotate=page.rotation, archive=font_archive())
     if spare < 0:  # should not happen after measuring; never lose text
-        page.insert_htmlbox(box, html, css=css, scale_low=0, archive=font_archive())
+        page.insert_htmlbox(box, html, css=css, scale_low=0, rotate=page.rotation, archive=font_archive())
     return pymupdf.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + height)
+
+
+def _unrotated(page: pymupdf.Page, rect: pymupdf.Rect) -> pymupdf.Rect:
+    """Screen coordinates (the reader's) -> the unrotated page space that redactions and insert_htmlbox use."""
+    return rect * page.derotation_matrix if page.rotation else rect
+
+
+def _on_screen(page: pymupdf.Page, box) -> Box:
+    """Unrotated page space (images, drawings) -> screen coordinates."""
+    return tuple(pymupdf.Rect(box) * page.rotation_matrix) if page.rotation else tuple(box)
 
 
 def _erase(page: pymupdf.Page, geos: list[BlockGeo]) -> None:
     boxes = [pymupdf.Rect(g.box) for g in geos]
     for link in page.get_links():
         if any(link["from"].intersects(b) for b in boxes):
-            page.delete_link(link)  # re-created by insert_htmlbox from the <a> tags
+            page.delete_link(link)  # re-created from the <a> tags (internal links: see pdf/links.py)
     for g in geos:
         for r in g.span_rects:
             rr = pymupdf.Rect(r)
             rr.y0 += REDACT_INSET
             rr.y1 -= REDACT_INSET
             if not rr.is_empty:
-                page.add_redact_annot(rr)
+                page.add_redact_annot(_unrotated(page, rr))
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
 
@@ -373,9 +384,9 @@ def write_block(page: pymupdf.Page, block_id: str, target: str, geo: BlockGeo, s
 
 
 def _page_obstacles(page: pymupdf.Page) -> list[Box]:
-    out = [tuple(i["bbox"]) for i in page.get_image_info()]
+    out = [_on_screen(page, i["bbox"]) for i in page.get_image_info()]
     for d in page.get_drawings():
-        r = d["rect"]
+        r = pymupdf.Rect(_on_screen(page, d["rect"]))
         if r.height > OBSTACLE_MIN_HEIGHT:  # vertical lines count too (zero width)
             out.append(tuple(r))
     return out
@@ -404,6 +415,7 @@ def write_pdf(doc: Document, session: PdfSession, out_path: Path) -> None:
             obstacles = others + list(session.kept_boxes.get(pno, [])) + drawn + placed
             placed.append(write_block(page, b.id, b.target, session.geo[b.id], session, obstacles, page_bottom,
                                       text_x))
+        restore_links(pdf.reload_page(page))  # internal links travelled as private URIs (reload: new links)
     session.pages_out = pdf.page_count
     pdf.subset_fonts()
     pdf.save(out_path, garbage=3, deflate=True)

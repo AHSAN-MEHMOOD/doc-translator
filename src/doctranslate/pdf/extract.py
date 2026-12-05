@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import pymupdf
 
+from doctranslate.pdf import links as links_mod
+
 from doctranslate.languages import RTL_CHAR_RE
 from doctranslate.pdf.fonts import family_for
 from doctranslate.pdf.rtl import ZERO_SPACE, is_rtl_text, repair_line
@@ -123,19 +125,66 @@ def _make_style(font: str, size: float, color: int, flags: int, link: str | None
 
 
 def _link_at(rect: pymupdf.Rect, links: list[dict]) -> str | None:
+    """The link under a span: its URI, or for an internal link a private URI (doctranslate.pdf.links)."""
     centre = (rect.tl + rect.br) / 2
     for lk in links:
-        if lk.get("kind") == pymupdf.LINK_URI and lk["from"].contains(centre):
+        if not lk["from"].contains(centre):
+            continue
+        if lk.get("kind") == pymupdf.LINK_URI:
             return lk.get("uri")
+        internal = links_mod.encode(lk)
+        if internal:
+            return internal
     return None
+
+
+class _View:
+    """Maps PyMuPDF's unrotated text coordinates to what is seen on screen (page.rect space). On a /Rotate page
+    the text that reads upright runs vertically in unrotated space; everything downstream works on screen."""
+
+    def __init__(self, page: pymupdf.Page) -> None:
+        self.m = page.rotation_matrix if page.rotation else None
+
+    def box(self, b) -> Box:
+        return tuple(pymupdf.Rect(b) * self.m) if self.m else tuple(b)
+
+    def point(self, p) -> tuple[float, float]:
+        return tuple(pymupdf.Point(p) * self.m) if self.m else tuple(p)
+
+    def horizontal(self, d) -> bool:
+        if self.m:
+            v = pymupdf.Point(d) * self.m - pymupdf.Point(0, 0) * self.m
+            d = (v.x, v.y)
+        return abs(d[1]) < 1e-3 and d[0] > 0
+
+
+def _split_by_links(sp: dict, chars: list[Char], links: list[dict]) -> list[Span]:
+    """One span per run of characters under the same link: a link often covers a few words of a span."""
+    runs: list[tuple[str | None, list[Char]]] = []
+    for c in chars:
+        link = _link_at(pymupdf.Rect(c.bbox), links) if links else None
+        if c.c.isspace() and runs:
+            link = runs[-1][0]  # a space joins the run before it
+        if runs and runs[-1][0] == link:
+            runs[-1][1].append(c)
+        else:
+            runs.append((link, [c]))
+    out = []
+    for link, run in runs:
+        box = pymupdf.Rect(run[0].bbox)
+        for c in run[1:]:
+            box |= c.bbox
+        out.append(Span("".join(c.c for c in run), tuple(box), _style(sp, link), run))
+    return out
 
 
 def page_lines(page: pymupdf.Page) -> list[Line]:
     """All visible text lines of a page. Pages with Arabic-script text are rebuilt from the content stream
     (see doctranslate.pdf.rtl); other pages use MuPDF's lines, in its block order."""
-    links = page.get_links()
+    links = page.get_links()  # already in screen coordinates
+    view = _View(page)
     if has_rtl_text(page):
-        return _trace_lines(page, links)
+        return _trace_lines(page, links, view)
     lines: list[Line] = []
     for block in page.get_text("rawdict", flags=TEXT_FLAGS)["blocks"]:
         for line in block.get("lines", []):
@@ -143,17 +192,16 @@ def page_lines(page: pymupdf.Page) -> list[Line]:
             for sp in line["spans"]:
                 if not _visible(sp) or not sp["chars"]:
                     continue
-                chars = [Char(ch["c"], tuple(ch["bbox"]), tuple(ch["origin"])) for ch in sp["chars"]]
-                bbox = tuple(sp["bbox"])
-                spans.append(Span("".join(c.c for c in chars), bbox, _style(sp, _link_at(pymupdf.Rect(bbox), links)),
-                                  chars))
+                chars = [Char(ch["c"], view.box(ch["bbox"]), view.point(ch["origin"])) for ch in sp["chars"]]
+                spans.extend(_split_by_links(sp, chars, links))
             if not spans:
                 continue
-            dx, dy = line["dir"]
             box = pymupdf.Rect(spans[0].bbox)
             for s in spans[1:]:
                 box |= s.bbox
-            lines.append(Line(spans, tuple(box), abs(dy) < 1e-3 and dx > 0, block["number"]))
+            # MuPDF's blocks are unreliable for text turned against the page (/Rotate): group by geometry alone
+            block_no = 0 if view.m else block["number"]
+            lines.append(Line(spans, tuple(box), view.horizontal(line["dir"]), block_no))
     return _join_row_pieces(lines)
 
 
@@ -218,12 +266,13 @@ def visual_order(chars: list[Char], size: float) -> list[Char]:
     return chars
 
 
-def _trace_lines(page: pymupdf.Page, links: list[dict]) -> list[Line]:
+def _trace_lines(page: pymupdf.Page, links: list[dict], view: _View | None = None) -> list[Line]:
+    view = view or _View(page)
     pieces = []  # (baseline, x0, size, chars in visual order, style, horizontal)
     for sp in page.get_texttrace():
         if sp.get("type") == 3 or sp.get("opacity", 1) == 0:
             continue  # invisible text (an OCR layer)
-        chars = [Char(chr(c[0]) if c[0] >= 0 else "�", tuple(c[3]), tuple(c[2])) for c in sp["chars"]]
+        chars = [Char(chr(c[0]) if c[0] >= 0 else "�", view.box(c[3]), view.point(c[2])) for c in sp["chars"]]
         if not chars:
             continue
         chars = visual_order(chars, sp["size"])
@@ -233,8 +282,7 @@ def _trace_lines(page: pymupdf.Page, links: list[dict]) -> list[Line]:
         style = _make_style(sp["font"], sp["size"], _color_int(sp.get("color")), sp.get("flags", 0),
                             _link_at(box, links))
         ys = sorted(c.origin[1] for c in chars)
-        dx, dy = sp["dir"]
-        pieces.append((ys[len(ys) // 2], box.x0, sp["size"], chars, style, abs(dy) < 1e-3 and dx > 0))
+        pieces.append((ys[len(ys) // 2], box.x0, sp["size"], chars, style, view.horizontal(sp["dir"])))
 
     lines: list[Line] = []
     for row in rows_of(pieces):

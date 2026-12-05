@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pymupdf
+import pytest
 
 from doctranslate.inline import plain_text
 from doctranslate.model import BlockStatus
@@ -92,6 +93,7 @@ def test_writer_restores_uri_link(tmp_path):
     out, doc, s = translate_by_hand(simple_pdf(tmp_path), tmp_path)
     links = pymupdf.open(out)[0].get_links()
     assert links and all(lk.get("uri") == "https://example.org/results" for lk in links)  # old one gone, new set
+    assert len(links) == 1  # one link over "our website", not one per word
     para = next(b for b in doc.blocks if "website" in plain_text(b.source))
     assert all(lk["from"].intersects(pymupdf.Rect(s.geo[para.id].box)) for lk in links)
 
@@ -110,14 +112,37 @@ def test_writer_uses_matching_family(tmp_path):
     assert any("Noto Serif" in f[3] for f in pymupdf.open(out)[0].get_fonts())
 
 
-def test_writer_handles_rotated_page(tmp_path):
-    src = rotated_page_pdf(tmp_path)
-    out, _, _ = translate_by_hand(src, tmp_path)
-    orig = pymupdf.open(src)[0].search_for("This")[0]
-    page = pymupdf.open(out)[0]
-    hits = page.search_for("THIS")
-    assert hits and abs(hits[0].x0 - orig.x0) < 5 and abs(hits[0].y0 - orig.y0) < 5
-    assert "This report" not in page.get_text() and page.rotation == 90
+def _visual_lines(path):
+    page = pymupdf.open(path)[0]
+    m = page.rotation_matrix
+    out = []
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            d = pymupdf.Point(ln["dir"]) * m - pymupdf.Point(0, 0) * m
+            out.append(("".join(s["text"] for s in ln["spans"]), pymupdf.Rect(ln["bbox"]) * m, d))
+    return page, out
+
+
+@pytest.mark.parametrize("rotation", [90, 270])
+def test_writer_handles_rotated_page(tmp_path, rotation):
+    # upright text on a landscape (/Rotate) page is translated and set upright in the same place
+    src = rotated_page_pdf(tmp_path, rotation)
+    out, doc, s = translate_by_hand(src, tmp_path)
+    assert s.kept["rotated"] == 0 and len(doc.blocks) == 1
+    _, before = _visual_lines(src)
+    page, after = _visual_lines(out)
+    first_src = next(r for t, r, _ in before if t.startswith("This report"))
+    first_out = next((r, d) for t, r, d in after if t.startswith("THIS REPORT"))
+    assert abs(first_out[1].x - 1) < 0.01  # reads left to right on screen
+    assert abs(first_out[0].x0 - first_src.x0) < 3 and abs(first_out[0].y0 - first_src.y0) < 4
+    assert "This report" not in page.get_text() and page.rotation == rotation
+
+
+def test_sideways_text_on_rotated_page_is_kept(tmp_path):
+    from tests.helpers.pdf_factory import sideways_text_pdf
+
+    doc, s = read_pdf(sideways_text_pdf(tmp_path), "en", "fr")
+    assert not doc.blocks and s.kept["rotated"] == 3
 
 
 def test_writer_subsets_fonts(tmp_path):
@@ -196,3 +221,19 @@ def test_widest_word_keeps_no_break_spaces_and_runs_across_tags():
     bold = font_for("sans", True, False)
     alone = bold.text_length("HIGHEST\xa0ELEVATION", fontsize=10)
     assert widest_word("HIGHEST\xa0ELEVATION<g1>[B]</g1>", geo) > alone + 5
+
+
+def test_writer_restores_internal_links(tmp_path):
+    # citation and table-of-contents links point inside the document (GOTO / named destinations)
+    doc = _new(2)
+    page = doc[0]
+    _lines(page, 72, 100, ["See the results in section two for the figures that the teams measured."])
+    w = pymupdf.get_text_length("See the results in ", "helv", 11)
+    hit = pymupdf.Rect(72 + w, 91, 72 + w + 60, 103)
+    page.insert_link({"kind": pymupdf.LINK_GOTO, "from": hit, "page": 1, "to": pymupdf.Point(72, 300)})
+    _lines(doc[1], 72, 300, ["Section two describes what the teams measured in each district."])
+    out, _, s = translate_by_hand(_save(doc, tmp_path / "goto.pdf"), tmp_path)
+    links = pymupdf.open(out)[0].get_links()
+    assert [lk["kind"] for lk in links] == [pymupdf.LINK_GOTO]
+    assert links[0]["page"] == 1 and abs(links[0]["to"].y - 300) < 1
+    assert links[0]["from"].intersects(pymupdf.Rect(s.geo["p1-b0"].box))

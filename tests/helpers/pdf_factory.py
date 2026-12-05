@@ -172,6 +172,16 @@ def text_under_image_pdf(tmp_path: Path) -> Path:
     return _save(doc, path)
 
 
+def mostly_scanned_pdf(tmp_path: Path, scans: int = 9) -> Path:
+    """One short text page followed by scanned pages (a typed cover sheet on a scanned report)."""
+    path = tmp_path / "mostly_scanned.pdf"
+    doc = _new(1 + scans)
+    _lines(doc[0], 72, 100, ["Annual report of the district programme for the year"])
+    for page in doc.pages(1):
+        page.insert_image(page.rect, pixmap=_gray_pixmap(), keep_proportion=False)
+    return _save(doc, path)
+
+
 def rotated_page_pdf(tmp_path: Path, rotation: int = 90) -> Path:
     """A landscape page as pdflscape or a viewer's "rotate and save" makes it: /Rotate 90 (or 270), with the
     text drawn turned the other way so that it reads upright on screen."""

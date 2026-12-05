@@ -115,8 +115,9 @@ def preflight(pdf: pymupdf.Document) -> list[int]:
         if (visible < SCANNED_MIN_LETTERS and big_image) or (invisible and not visible):
             scanned.append(pno)
         letters_total += visible
-    if pdf.page_count and (len(scanned) == pdf.page_count or letters_total < SCANNED_MIN_LETTERS * pdf.page_count):
-        # every page scanned, or so little text overall that the content must be images or vector outlines
+    text_pages = pdf.page_count - len(scanned)
+    if pdf.page_count and (text_pages == 0 or letters_total < SCANNED_MIN_LETTERS * text_pages):
+        # every page scanned, or so little text on the other pages that their content must be vector outlines
         raise ScannedPdfError()
     return scanned
 

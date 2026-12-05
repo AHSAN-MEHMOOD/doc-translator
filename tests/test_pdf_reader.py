@@ -8,7 +8,7 @@ from doctranslate.pdf.extract import EncryptedPdfError, ScannedPdfError
 from doctranslate.pdf.reader import read_pdf
 from tests.helpers.pdf_factory import (
     encrypted_pdf, ocr_layer_pdf, scanned_pdf, simple_pdf, special_pdf, table_pdf, tight_pdf, two_column_pdf,
-    unmapped_pdf, outlined_pdf, background_pdf, sidebar_pdf, text_under_image_pdf,
+    unmapped_pdf, outlined_pdf, background_pdf, sidebar_pdf, text_under_image_pdf, mostly_scanned_pdf,
 )
 from doctranslate.pdf.extract import Char, Line, Span
 from doctranslate.pdf.group import RawBlock, to_tagged, unreadable
@@ -82,6 +82,13 @@ def test_text_hidden_under_a_page_image_counts_as_scanned(tmp_path):
     doc, s = read_pdf(text_under_image_pdf(tmp_path), "en", "fr")
     assert s.scanned_pages == [2]
     assert {s.geo[b.id].page for b in doc.blocks} == {0}
+
+
+def test_mostly_scanned_document_translates_its_text_pages(tmp_path):
+    # one typed page among nine scans: translate the typed page, report the scans; do not refuse the file
+    doc, s = read_pdf(mostly_scanned_pdf(tmp_path), "en", "fr")
+    assert s.scanned_pages == list(range(2, 11))
+    assert len(doc.blocks) == 1
 
 
 def test_reader_refuses_encrypted(tmp_path):

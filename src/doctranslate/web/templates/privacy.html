@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Privacy: how DocTranslate handles your documents{% endblock %}
+{% block description %}Where your files go, how long they are kept and who sees them.{% endblock %}
+{% block content %}
+<section class="section app-section" aria-labelledby="privacy-h">
+  <div class="wrap">
+    <div class="grid grid--top app-split">
+      <div class="span-5 stack-5">
+        <h1 id="privacy-h">Privacy and your documents</h1>
+        <p class="t-lead">What happens to a file from upload to deletion, as this version of DocTranslate works.</p>
+      </div>
+      <div class="span-7 start-6 faq">
+        <div class="faq__item">
+          <h2 class="t-card">Files are deleted after {{ retention_hours|int }} hours</h2>
+          <p>The uploaded file, the translated file, the preview and the check report are deleted {{ retention_hours|int }} hours after the translation ends. The Delete button on the result page removes them at once.</p>
+        </div>
+        <div class="faq__item">
+          <h2 class="t-card">The text goes to one translation service</h2>
+          <p>The document's text is sent to Google's Gemini API to be translated. Nothing else leaves this computer: the layout, images and the file itself stay here.</p>
+        </div>
+        <div class="faq__item">
+          <h2 class="t-card">No training on your documents with a paid Gemini key</h2>
+          <p>Google's terms say paid Gemini API traffic is not used to train its models; free-tier traffic may be. Run DocTranslate with a paid Gemini key for documents that must stay confidential.</p>
+        </div>
+        <div class="faq__item">
+          <h2 class="t-card">Logs hold no document text</h2>
+          <p>The server log records job numbers, file types, languages and counts. It never records the words of a document.</p>
+        </div>
+        <div class="faq__item">
+          <h2 class="t-card">A translation memory stays on this computer</h2>
+          <p>Translated sentences are kept in a local cache so the same sentence is not paid for twice. It is a file in the user's cache folder and is never uploaded.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

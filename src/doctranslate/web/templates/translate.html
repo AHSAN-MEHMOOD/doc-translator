@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Translate a document: DocTranslate{% endblock %}
+{% block description %}Upload a Word or PDF file, choose the languages and download the same document in the other language.{% endblock %}
+{% block content %}
+<section class="section app-section" aria-labelledby="translate-h">
+  <div class="wrap">
+    <div class="grid grid--top app-split">
+      <div class="span-5 stack-5 app-intro">
+        {% include "_demo.html" %}
+        <h1 id="translate-h">Translate a document</h1>
+        <p class="t-lead">Upload a Word or PDF file. You get the same file back in the other language, with its
+          headings, lists, tables and columns where they were.</p>
+        <ul class="rows app-facts">
+          <li><span class="rows__name">Files</span><span class="rows__value">.docx and text-based .pdf, up to {{ max_upload_mb }} MB</span></li>
+          <li><span class="rows__name">Urdu and Arabic</span><span class="rows__value">from Word files now; PDF output comes next</span></li>
+          <li><span class="rows__name">Deleted</span><span class="rows__value">{{ retention_hours|int }} hours after the translation ends</span></li>
+        </ul>
+      </div>
+
+      <form class="card app-card span-7 start-6" id="translate-form" action="/api/jobs" method="post"
+            enctype="multipart/form-data" novalidate>
+        <label class="drop" for="f-file" data-drop>
+          <span class="drop__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28"><path d="M7 3.5h7l4 4v13H7z M14 3.5v4h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M12.5 17v-6.5M10 13l2.5-2.5L15 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="drop__title" data-drop-title>Drop a Word or PDF file here, or choose one</span>
+          <span class="drop__meta t-small muted" data-drop-meta>.docx or .pdf, up to {{ max_upload_mb }} MB</span>
+          <input id="f-file" name="file" type="file" accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+        </label>
+        <p class="field__error" id="f-file-err" hidden>Choose a .docx or .pdf file.</p>
+
+        <div class="form app-form">
+          <div class="field"><label for="f-source">From</label>
+            <select id="f-source" name="source">
+              {% for lang in languages %}<option value="{{ lang.code }}" data-rtl="{{ 1 if lang.rtl else 0 }}"{% if lang.code == "en" %} selected{% endif %}>{{ lang.name }}</option>
+              {% endfor %}
+            </select></div>
+          <div class="field"><label for="f-target">To</label>
+            <select id="f-target" name="target" aria-describedby="f-target-note f-target-err">
+              {% for lang in languages %}<option value="{{ lang.code }}" data-rtl="{{ 1 if lang.rtl else 0 }}"{% if lang.code == "ur" %} selected{% endif %}>{{ lang.name }}</option>
+              {% endfor %}
+            </select>
+            <p class="t-small muted" id="f-target-note" data-rtl-note hidden>PDF output in Urdu, Arabic and the other right-to-left languages comes next. Use a Word file for these now.</p>
+            <p class="field__error" id="f-target-err" hidden></p></div>
+          <div class="field field--full"><label for="f-profile">Style</label>
+            <select id="f-profile" name="profile" aria-describedby="f-profile-note">
+              {% for p in profiles %}<option value="{{ p.id }}"{% if p.id == "general" %} selected{% endif %}>{{ p.label }}</option>
+              {% endfor %}
+            </select>
+            <p class="t-small muted" id="f-profile-note" data-profile-note>{{ profiles[0].note }}</p></div>
+          <div class="field field--full"><label for="f-glossary">Glossary (optional)</label>
+            <input id="f-glossary" name="glossary" type="file" accept=".csv,text/csv" aria-describedby="f-glossary-note">
+            <p class="t-small muted" id="f-glossary-note">A CSV with the header <code>source,target</code>: each term is translated your way every time. Leave the target empty to keep a term as it is.</p></div>
+          <div class="btn-row">
+            <button class="btn btn--primary" type="submit">Translate document<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button>
+          </div>
+          <p class="form__status" role="status" data-status></p>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+<script type="application/json" id="profile-notes">{{ profile_notes|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="/static/translate.js" defer></script>{% endblock %}

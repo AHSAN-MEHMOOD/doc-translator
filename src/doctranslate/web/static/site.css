@@ -1,0 +1,86 @@
+/* DocTranslate page CSS: only what the kit (assets/system.css) lacks. One system: tokens, radius, buttons
+   and type all come from the kit; nothing here adds a second button, card, radius or type scale. */
+
+/* App pages (translate, job, privacy, not found) are working screens, not marketing tiles: they grow with
+   what they hold instead of the one-screen tile height the home page keeps. */
+body.app main > section.app-section {
+  height: auto;
+  min-height: calc(100svh - 120px);
+  padding-top: calc(var(--nav) + var(--s-8));
+  padding-bottom: var(--s-9);
+}
+.app-split { row-gap: var(--s-7); }
+.app-intro h1 { font-size: clamp(36px, 3.2vw + 12px, 56px); line-height: 1.04; letter-spacing: var(--display-tracking); }
+.app-facts { margin-top: var(--s-3); }
+.rows.app-facts > li { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr); gap: var(--s-1) var(--s-4); align-items: baseline; }
+.rows.app-facts .rows__value { text-align: left; font-size: var(--t-body); color: var(--ink); white-space: normal; max-width: none; overflow-wrap: anywhere; }
+.app-facts .rows__name { font-weight: 500; }
+
+.demo-notice { padding: var(--s-3) var(--s-4); border: 1px solid color-mix(in oklab, var(--ink) 14%, transparent);
+  border-radius: var(--r-md); background: var(--g-alt, var(--surface)); line-height: 1.5; max-width: 62ch; }
+
+/* The form card */
+.app-card { padding: var(--s-6); display: grid; gap: var(--s-5); background: var(--card-bg, #fff);
+  border: 1px solid color-mix(in oklab, var(--ink) 12%, transparent); border-radius: var(--r-lg); }
+.app-form .field select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%230b0c0e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 16px center; background-size: 12px; padding-right: 40px; }
+.app-form .field input[type="file"] { padding-block: 8px; height: auto; min-height: 48px; font-size: var(--t-body); }
+.app-form .field input[type="file"]::file-selector-button { font: inherit; font-weight: 500; margin-right: var(--s-4);
+  height: 32px; padding: 0 var(--s-4); border-radius: var(--r-sm); border: 1px solid color-mix(in oklab, var(--ink) 18%, transparent);
+  background: var(--bg); color: var(--ink); cursor: pointer; }
+.app-form .field p { font-weight: 400; margin: 0; }
+.app-form code { font-family: var(--font-mono); font-size: 0.92em; }
+
+/* Drop zone: the whole label is the target; the real file input stays reachable by keyboard */
+.drop { position: relative; display: grid; justify-items: start; gap: var(--s-2); padding: var(--s-6);
+  border: 1.5px dashed color-mix(in oklab, var(--ink) 28%, transparent); border-radius: var(--r-md);
+  background: var(--bg); cursor: pointer; transition: border-color .15s ease, background-color .15s ease; }
+.drop:hover, .drop.is-over { border-color: var(--action); background: color-mix(in oklab, var(--action) 5%, var(--bg)); }
+.drop:focus-within { outline: 2px solid var(--action); outline-offset: 2px; }
+.drop.is-chosen { border-style: solid; border-color: color-mix(in oklab, var(--ink) 20%, transparent); }
+.drop__icon { color: var(--action); }
+.drop__title { font-size: var(--t-lead); font-weight: 500; line-height: 1.35; word-break: break-word; }
+.drop input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+
+/* Job page */
+.job__name { word-break: break-word; }
+.job__state { display: grid; gap: var(--s-4); }
+.job__state[hidden] { display: none; }
+.progress { height: 8px; border-radius: 999px; background: color-mix(in oklab, var(--ink) 10%, transparent); overflow: hidden; }
+.progress > span { display: block; height: 100%; width: 0; background: var(--action); border-radius: inherit; transition: width .4s ease; }
+.progress.is-indeterminate > span { width: 30%; animation: dt-slide 1.6s ease-in-out infinite; }
+@keyframes dt-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .progress.is-indeterminate > span { animation: none; width: 100%; opacity: .35; } }
+.job__error { font-size: var(--t-body); line-height: 1.6; }
+.link--button { background: none; border: 0; padding: 0; font: inherit; color: var(--action); cursor: pointer; min-height: 44px; }
+.job__preview { display: grid; place-items: center; min-height: 560px; padding: var(--s-6); background: var(--surface);
+  border-radius: var(--r-lg); border: 1px solid color-mix(in oklab, var(--ink) 10%, transparent); }
+.job__img { display: block; width: 100%; max-width: 560px; height: auto; border-radius: var(--r-sm);
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--ink) 12%, transparent), 0 12px 32px -18px color-mix(in oklab, var(--ink) 40%, transparent); background: #fff; }
+.job__placeholder { display: grid; gap: var(--s-5); justify-items: center; text-align: center; max-width: 340px; }
+.page-sketch { width: 220px; aspect-ratio: 210 / 297; background: #fff; border-radius: var(--r-sm); padding: 28px 24px; display: grid; align-content: start; gap: 10px;
+  border: 1px solid color-mix(in oklab, var(--ink) 10%, transparent); }
+.page-sketch i { display: block; height: 8px; border-radius: 4px; background: color-mix(in oklab, var(--ink) 9%, transparent); }
+.page-sketch i:nth-child(1) { width: 60%; height: 12px; margin-bottom: 8px; background: color-mix(in oklab, var(--ink) 18%, transparent); }
+.page-sketch i:nth-child(4) { width: 80%; } .page-sketch i:nth-child(7) { width: 45%; }
+
+/* The compact footer of the app pages */
+.app-footer { padding-block: var(--s-6); }
+.app-footer { border-top: 0; }
+.app-footer__row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-4); align-items: center; }
+.app-footer .t-small { color: var(--muted); }
+.app-footer a { color: inherit; }
+
+@media (max-width: 1023px) {
+  .app-split > [class*="span-"] { grid-column: 1 / -1; }
+  .job__preview { min-height: 420px; }
+}
+@media (max-width: 639px) {
+  body.app main > section.app-section { padding-top: calc(var(--nav) + var(--s-6)); }
+  .app-card { padding: var(--s-5); }
+  .drop { padding: var(--s-5); }
+  .rows.app-facts > li { grid-template-columns: minmax(0, 1fr); }
+  .rows.app-facts .rows__value { grid-column: 1; grid-row: 2; }
+  .job__preview { min-height: 320px; padding: var(--s-4); }
+  .job--docx .job__preview { display: none; }
+}

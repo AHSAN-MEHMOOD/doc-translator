@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Not found: DocTranslate{% endblock %}
+{% block description %}This translation is not here any more.{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<section class="section app-section" aria-labelledby="nf-h">
+  <div class="wrap stack-5 measure">
+    <h1 id="nf-h">This translation was not found or already deleted</h1>
+    <p class="t-lead">Files are deleted {{ retention_hours|int }} hours after a translation ends, or sooner when you delete them. Upload the file again to translate it.</p>
+    <div class="btn-row"><a class="btn btn--primary" href="/translate">Translate a document</a></div>
+  </div>
+</section>
+{% endblock %}

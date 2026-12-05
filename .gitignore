@@ -15,3 +15,5 @@ corpus/pdf/
 .venv-babeldoc/
 corpus/out/
 web-data/
+.taste-skill/
+shots/

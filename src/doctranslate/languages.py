@@ -42,6 +42,11 @@ _LANGUAGES = {
 }
 
 
+def all_languages() -> list[Language]:
+    """Every supported language, in the order above (English first)."""
+    return list(_LANGUAGES.values())
+
+
 def get_language(code: str) -> Language:
     try:
         return _LANGUAGES[code.lower()]

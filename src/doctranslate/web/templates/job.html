@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ job.filename }}: DocTranslate{% endblock %}
+{% block description %}Progress, preview and download of one translation.{% endblock %}
+{% block head %}<meta name="robots" content="noindex">{% endblock %}
+{% block content %}
+<section class="section app-section{{ ' job--docx' if job.ext == '.docx' else '' }}" aria-labelledby="job-h" data-job="{{ job.id }}" data-unit="{{ 'block' if job.ext == '.pdf' else 'paragraph' }}">
+  <div class="wrap">
+    <div class="grid grid--top app-split">
+      <div class="span-5 stack-5 app-intro">
+        {% include "_demo.html" %}
+        <p class="t-label muted">{{ source_name }} to {{ target_name }} · {{ profile_label }}</p>
+        <h1 id="job-h" class="job__name">{{ job.filename }}</h1>
+
+        <div class="job__state" data-state="working">
+          <p class="t-lead" data-phase aria-live="polite">Waiting for its turn</p>
+          <div class="progress" role="progressbar" aria-label="Translation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-bar><span></span></div>
+          <p class="t-small muted" data-count></p>
+        </div>
+
+        <div class="job__state" data-state="done" hidden>
+          <p class="t-lead">Your translated file is ready.</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href="/api/jobs/{{ job.id }}/download" data-download>Download {{ download_name }}<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+          </div>
+          <ul class="rows app-facts" data-qa></ul>
+          <p class="t-small muted" data-expires></p>
+          <p><button class="link link--button" type="button" data-delete>Delete the files now</button></p>
+        </div>
+
+        <div class="job__state" data-state="failed" hidden>
+          <p class="t-lead">This translation did not finish.</p>
+          <p class="job__error" data-error role="alert"></p>
+          <div class="btn-row"><a class="btn btn--primary" href="/translate">Translate another file</a></div>
+        </div>
+      </div>
+
+      <div class="span-7 start-6">
+        <div class="frame job__preview" data-preview-frame>
+          <div class="job__placeholder" data-preview-wait>
+            <div class="page-sketch" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <p class="t-small muted" data-preview-note>{% if job.ext == ".pdf" %}The first page appears here when the translation is done.{% else %}Word files open in Word after download; there is no page picture for them here.{% endif %}</p>
+          </div>
+          <img class="job__img" data-preview alt="First page of the translated document" hidden>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+<script type="application/json" id="job-data">{{ job_data|tojson }}</script>
+{% endblock %}
+{% block scripts %}<script src="/static/job.js" defer></script>{% endblock %}

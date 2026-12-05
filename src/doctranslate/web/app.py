@@ -13,10 +13,14 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from doctranslate.glossary import load_glossary
+from doctranslate.languages import all_languages, get_language
 from doctranslate.pipeline import SUPPORTED, UsageError, check_request
 from doctranslate.web.jobs import Job, JobStore
 from doctranslate.web.worker import Worker
@@ -29,6 +33,16 @@ MEDIA = {".pdf": "application/pdf",
          ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
 CHUNK = 1024 * 1024
 _UNSAFE = re.compile(r"[^\w\- ]", re.UNICODE)
+PROFILES = [  # what each profile asks the translator to do (profile_data/*.toml); never a promised result
+    {"id": "general", "label": "General",
+     "note": "Asks for natural, faithful wording in the tone of the original."},
+    {"id": "legal", "label": "Legal",
+     "note": "Asks for literal wording and the same translation of every defined term each time."},
+    {"id": "ngo", "label": "NGO and public information",
+     "note": "Asks for plain words and short sentences a general reader understands."},
+    {"id": "academic", "label": "Academic",
+     "note": "Asks for the field's standard terms and keeps citations, equations and units as written."},
+]
 
 
 def _default_cache() -> str:
@@ -138,6 +152,42 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(title="DocTranslate", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.settings, app.state.store, app.state.worker, app.state.demo = settings, store, worker, demo
+
+    templates = Jinja2Templates(directory=str(PACKAGE / "templates"))
+    templates.env.globals.update(demo=demo, retention_hours=settings.retention_hours,
+                                 max_upload_mb=settings.max_upload_mb)
+    app.mount("/static", StaticFiles(directory=str(PACKAGE / "static")), name="static")
+    app.state.templates = templates
+
+    def page(request: Request, name: str, status: int = 200, **context):
+        return templates.TemplateResponse(request, name, {"page": name.removesuffix(".html"), **context},
+                                          status_code=status)
+
+    @app.get("/translate", response_class=HTMLResponse)
+    def translate_page(request: Request):
+        return page(request, "translate.html", languages=all_languages(), profiles=PROFILES,
+                    profile_notes={p["id"]: p["note"] for p in PROFILES})
+
+    @app.get("/jobs/{job_id}", response_class=HTMLResponse)
+    def job_page(request: Request, job_id: str):
+        job = _get(job_id)
+        if job is None:
+            return page(request, "not_found.html", status=404)
+        labels = {p["id"]: p["label"] for p in PROFILES}
+        return page(request, "job.html", job=job, job_data=job_json(job, settings),
+                    download_name=download_name(job.filename, job.target, job.ext),
+                    source_name=get_language(job.source).name, target_name=get_language(job.target).name,
+                    profile_label=labels.get(job.profile, job.profile))
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    def privacy_page(request: Request):
+        return page(request, "privacy.html")
+
+    @app.exception_handler(StarletteHTTPException)
+    async def not_found(request: Request, exc: StarletteHTTPException):
+        if exc.status_code == 404 and not request.url.path.startswith(("/api/", "/static/")):
+            return page(request, "not_found.html", status=404)
+        return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
     @app.post("/api/jobs", status_code=201)
     async def create_job(file: UploadFile = File(...), source: str = Form(...), target: str = Form(...),

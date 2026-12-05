@@ -155,7 +155,7 @@ def _check_glossary(data: bytes) -> str | None:
         except UnicodeDecodeError:
             return "The glossary must be a UTF-8 CSV file."
         except (ValueError, OSError):
-            return "The glossary CSV needs a header row 'source,target'."
+            return "The glossary CSV needs a header row 'source,target' and two fields on every row."
     return None
 
 

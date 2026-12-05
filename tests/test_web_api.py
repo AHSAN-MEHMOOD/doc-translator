@@ -70,7 +70,12 @@ def test_bad_glossary_is_rejected_at_upload(tmp_path):
     client, _ = _client(tmp_path)
     r = _post(client, "a.docx", rich_doc(tmp_path).read_bytes(), glossary=b"english,urdu\nfoo,bar\n")
     assert r.status_code == 400 and "source,target" in r.json()["error"] and str(tmp_path) not in r.json()["error"]
-    ok = _post(client, "a.docx", rich_doc(tmp_path).read_bytes(), glossary=b"source,target\nIntro,\n")
+    # more fields than the header, and a field over the csv module's limit: still a plain 400, never a 500
+    for bad in (b"source,target\nfoo,bar,baz\n", b"source,target\n" + b"x" * 140000 + b",y\n"):
+        r = _post(client, "a.docx", rich_doc(tmp_path).read_bytes(), glossary=bad)
+        assert r.status_code == 400, bad[:40]
+        assert "glossary" in r.json()["error"].lower()
+    ok =_post(client, "a.docx", rich_doc(tmp_path).read_bytes(), glossary=b"source,target\nIntro,\n")
     assert ok.status_code == 201
 
 

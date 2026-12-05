@@ -117,3 +117,33 @@ def test_logs_have_no_document_text(tmp_path, caplog):
     run_job(store, job, FakeProvider, ":memory:")
     for text in ("Intro paragraph", "Cell A", "Nested cell", "Header text"):
         assert text not in caplog.text
+
+
+def test_preview_failure_still_finishes_job(tmp_path, monkeypatch):
+    import doctranslate.web.worker as worker_mod
+
+    def broken_preview(output, path):
+        raise RuntimeError("cannot render")
+
+    monkeypatch.setattr(worker_mod, "_write_preview", broken_preview)
+    store = JobStore(tmp_path / "data")
+    job = _job(store, simple_pdf(tmp_path), target="fr")
+    run_job(store, job, FakeProvider, ":memory:")
+    got = store.get(job.id)
+    assert got.status == "done" and got.finished is not None
+    assert not (store.job_dir(job.id) / "preview.png").exists()
+
+
+def test_error_after_translation_marks_job_failed(tmp_path, monkeypatch):
+    import doctranslate.web.worker as worker_mod
+
+    def broken_summary(report):
+        raise KeyError("translated")
+
+    monkeypatch.setattr(worker_mod, "qa_summary", broken_summary)
+    store = JobStore(tmp_path / "data")
+    store.create("ok.docx", ".docx", "en", "ur", "general", rich_doc(tmp_path).read_bytes())
+    assert _worker(store).process_one()
+    (got,) = [store.get(i) for i in _ids(store)]
+    assert got.status == "failed" and got.finished is not None
+    assert got.error.startswith("This file could not be processed")

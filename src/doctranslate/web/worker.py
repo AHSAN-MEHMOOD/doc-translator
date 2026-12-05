@@ -63,22 +63,36 @@ def run_job(store: JobStore, job: Job, provider_factory: ProviderFactory, cache:
         log.info("job %s failed: usage error", job.id)
         return
     except Exception as e:  # a corrupt file, a bug: this job fails, the worker goes on
-        store.update(job.id, status="failed", error=f"This file could not be processed ({type(e).__name__}).",
-                     finished=time.time())
-        log.warning("job %s failed: %s", job.id, type(e).__name__)
+        _fail(store, job.id, e)
         return
-    qa = qa_summary(result.report)
-    if result.nothing_translated:
-        store.update(job.id, status="failed", qa=qa, finished=time.time(),
-                     error=f"Nothing could be translated: the translation service refused every request "
-                           f"({result.first_error}).")
-        log.info("job %s failed: nothing translated", job.id)
-        return
-    if job.ext == ".pdf":
-        with pymupdf.open(output) as doc:
-            doc[0].get_pixmap(dpi=PREVIEW_DPI).save(folder / "preview.png")
-    store.update(job.id, status="done", qa=qa, finished=time.time())
-    log.info("job %s done: %d translated, %d failed", job.id, qa["translated"], qa["failed"])
+    try:
+        qa = qa_summary(result.report)
+        if result.nothing_translated:
+            store.update(job.id, status="failed", qa=qa, finished=time.time(),
+                         error=f"Nothing could be translated: the translation service refused every request "
+                               f"({result.first_error}).")
+            log.info("job %s failed: nothing translated", job.id)
+            return
+        if job.ext == ".pdf":
+            try:
+                _write_preview(output, folder / "preview.png")
+            except Exception as e:  # the preview is a nicety: the translated file is still there to download
+                log.warning("job %s: no preview (%s)", job.id, type(e).__name__)
+        store.update(job.id, status="done", qa=qa, finished=time.time())
+        log.info("job %s done: %d translated, %d failed", job.id, qa["translated"], qa["failed"])
+    except Exception as e:  # never leave a claimed job 'running': it could not be deleted or expire
+        _fail(store, job.id, e)
+
+
+def _write_preview(output, path) -> None:
+    with pymupdf.open(output) as doc:
+        doc[0].get_pixmap(dpi=PREVIEW_DPI).save(path)
+
+
+def _fail(store: JobStore, job_id: str, e: Exception) -> None:
+    store.update(job_id, status="failed", error=f"This file could not be processed ({type(e).__name__}).",
+                 finished=time.time())
+    log.warning("job %s failed: %s", job_id, type(e).__name__)
 
 
 class Worker:

@@ -39,8 +39,13 @@ def load_glossary(path: Path) -> Glossary:
         if not reader.fieldnames or {"source", "target"} - {h.strip().lower() for h in reader.fieldnames}:
             raise ValueError(f"{path}: glossary CSV needs a header row 'source,target'")
         entries = []
-        for row in reader:
-            row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
-            if row.get("source"):
-                entries.append(GlossaryEntry(row["source"], row.get("target") or None))
+        try:
+            for row in reader:
+                if None in row:  # more fields than the header has columns
+                    raise ValueError(f"{path}: line {reader.line_num} has more fields than the header")
+                row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
+                if row.get("source"):
+                    entries.append(GlossaryEntry(row["source"], row.get("target") or None))
+        except csv.Error as e:  # a field over the csv module's size limit, a stray NUL
+            raise ValueError(f"{path}: glossary CSV could not be read ({e})") from None
     return Glossary(entries)

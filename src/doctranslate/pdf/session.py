@@ -52,6 +52,7 @@ class PdfSession:
     scanned_pages: list[int] = field(default_factory=list)  # 1-based
     kept: dict[str, int] = field(default_factory=lambda: {"rotated": 0, "in_image": 0})
     kept_boxes: dict[int, list[Box]] = field(default_factory=dict)  # page index -> kept text lines (obstacles)
+    kept_glyphs: dict[int, list[Box]] = field(default_factory=dict)  # page index -> kept letters (never erased)
     warnings: list[str] = field(default_factory=list)
     overflow: list[OverflowEvent] = field(default_factory=list)
     pages_out: int | None = None

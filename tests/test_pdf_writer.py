@@ -7,7 +7,7 @@ from doctranslate.inline import plain_text
 from doctranslate.model import BlockStatus
 from doctranslate.pdf.reader import read_pdf
 from doctranslate.pdf.writer import write_pdf
-from tests.helpers.pdf_factory import _lines, _new, _save, rotated_page_pdf, simple_pdf, table_pdf, tight_pdf
+from tests.helpers.pdf_factory import PARA_1, _lines, _new, _save, rotated_page_pdf, simple_pdf, table_pdf, tight_pdf
 
 
 def _fix_tags(text):
@@ -237,3 +237,16 @@ def test_writer_restores_internal_links(tmp_path):
     assert [lk["kind"] for lk in links] == [pymupdf.LINK_GOTO]
     assert links[0]["page"] == 1 and abs(links[0]["to"].y - 300) < 1
     assert links[0]["from"].intersects(pymupdf.Rect(s.geo["p1-b0"].box))
+
+
+def test_writer_keeps_kept_text_that_crosses_a_translated_block(tmp_path):
+    # a diagonal watermark is kept (not horizontal); erasing the paragraph under it must not take its letters
+    doc = _new()
+    page = doc[0]
+    _lines(page, 72, 100, PARA_1)
+    page.insert_text((120, 140), "DRAFT COPY", fontsize=40, fontname="helv", color=(0.7, 0.7, 0.7),
+                     morph=(pymupdf.Point(120, 140), pymupdf.Matrix(-20)))
+    out, _, s = translate_by_hand(_save(doc, tmp_path / "wm.pdf"), tmp_path, mutate=lambda t: t.lower())
+    assert s.kept["rotated"] == 1
+    assert "DRAFT COPY" in pymupdf.open(out)[0].get_text()
+    assert any("kept text" in w for w in s.warnings)

@@ -220,18 +220,41 @@ def _on_screen(page: pymupdf.Page, box) -> Box:
     return tuple(pymupdf.Rect(box) * page.rotation_matrix) if page.rotation else tuple(box)
 
 
-def _erase(page: pymupdf.Page, geos: list[BlockGeo]) -> None:
+def _cut_around(rect: pymupdf.Rect, keep: list[Box]) -> list[pymupdf.Rect]:
+    """rect minus the x-ranges of the kept letters that touch it: a redaction removes every glyph it touches,
+    so a kept letter (a diagonal watermark over a paragraph) must lie outside every erase rect."""
+    gaps = sorted((max(k[0], rect.x0), min(k[2], rect.x1)) for k in keep
+                  if k[0] < rect.x1 and k[2] > rect.x0 and k[1] < rect.y1 and k[3] > rect.y0)
+    pieces, x = [], rect.x0
+    for a, b in gaps:
+        if a > x:
+            pieces.append(pymupdf.Rect(x, rect.y0, a, rect.y1))
+        x = max(x, b)
+    if x < rect.x1:
+        pieces.append(pymupdf.Rect(x, rect.y0, rect.x1, rect.y1))
+    return pieces
+
+
+def _erase(page: pymupdf.Page, geos: list[BlockGeo], keep: list[Box] = (), warnings: list[str] | None = None) -> None:
     boxes = [pymupdf.Rect(g.box) for g in geos]
     for link in page.get_links():
         if any(link["from"].intersects(b) for b in boxes):
             page.delete_link(link)  # re-created from the <a> tags (internal links: see pdf/links.py)
+    cut = False
     for g in geos:
         for r in g.span_rects:
             rr = pymupdf.Rect(r)
             rr.y0 += REDACT_INSET
             rr.y1 -= REDACT_INSET
-            if not rr.is_empty:
-                page.add_redact_annot(_unrotated(page, rr))
+            if rr.is_empty:
+                continue
+            pieces = _cut_around(rr, list(keep))
+            cut = cut or len(pieces) != 1 or pieces[0] != rr
+            for piece in pieces:
+                page.add_redact_annot(_unrotated(page, piece))
+    if cut and warnings is not None:
+        warnings.append(f"kept text overlaps translated text on page {page.number + 1}; "
+                        "some original letters may remain under it")
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
 
@@ -408,7 +431,7 @@ def write_pdf(doc: Document, session: PdfSession, out_path: Path) -> None:
         page_bottom = max(b[3] for b in text_boxes)  # the bottom margin is where the original text ended
         text_x = (min(b[0] for b in text_boxes), max(b[2] for b in text_boxes))
         drawn = _page_obstacles(page)  # read before erasing and writing
-        _erase(page, [session.geo[b.id] for b in blocks])
+        _erase(page, [session.geo[b.id] for b in blocks], session.kept_glyphs.get(pno, []), session.warnings)
         placed: list[Box] = []
         for b in blocks:
             others = [g.box for bid, g in all_geo[pno] if bid != b.id]

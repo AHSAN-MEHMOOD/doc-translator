@@ -158,6 +158,8 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
                 lines.append(ln)
                 continue
             session.kept_boxes.setdefault(page.number, []).append(ln.bbox)
+            session.kept_glyphs.setdefault(page.number, []).extend(
+                ch.bbox for sp in ln.spans for ch in sp.chars if not ch.c.isspace())
         if (has_rtl_text(page) and NASTALIQ_DOTS_WARNING not in session.warnings
                 and detached_dot_share(page) > DOT_GLYPH_SHARE):
             session.warnings.append(NASTALIQ_DOTS_WARNING)

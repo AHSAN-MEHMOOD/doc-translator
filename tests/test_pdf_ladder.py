@@ -141,3 +141,38 @@ def test_ladder_starts_at_the_width_fit_size():
     assert ev is None
     sizes = {round(s["size"], 1) for b in page.get_text("dict")["blocks"] for ln in b["lines"] for s in ln["spans"]}
     assert sizes == {9.0}
+
+
+def test_rtl_source_right_aligned_block_is_set_left_in_ltr_target():
+    # an Arabic heading sits at the right edge; its English translation starts at the left margin
+    import dataclasses
+
+    geo = dataclasses.replace(_geo(1, 1.2), box=(430.0, 100.0, 523.0, 112.0), span_rects=[(430.0, 100.0, 523.0, 112.0)],
+                              align="right", rtl=True)
+    page = _page()
+    fit_block(page, geo, build_html("Preamble", geo), [], 780, text_x=(72, 523))
+    span = page.get_text("dict")["blocks"][0]["lines"][0]["spans"][0]
+    assert span["bbox"][0] < 80
+
+
+def test_reader_marks_rtl_blocks():
+    from tests.helpers.pdf_factory import simple_pdf
+    from doctranslate.pdf.reader import read_pdf
+
+    from pathlib import Path
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        _, s = read_pdf(simple_pdf(Path(d)), "en", "fr")
+    assert not any(g.rtl for g in s.geo.values())
+
+
+def test_rtl_source_line_height_is_capped_for_latin_text():
+    # Nastaliq leading (~2x the size) would leave English double-spaced
+    import dataclasses
+
+    from doctranslate.pdf.writer import line_height_for
+
+    geo = dataclasses.replace(_geo(3, 2.0), rtl=True)
+    assert line_height_for(geo) == 1.3
+    assert line_height_for(_geo(3, 2.0)) == 2.0

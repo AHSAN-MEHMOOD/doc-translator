@@ -234,12 +234,16 @@ def unreadable(text: str) -> bool:
     return bad > UNREADABLE_BAD_SHARE * len(chars) or ctrl >= UNREADABLE_CTRL_SHARE * len(text)
 
 
-def align_of(rb: RawBlock, page_width: float) -> str:
+def align_of(rb: RawBlock, page_width: float, rtl: bool = False) -> str:
+    """Alignment measured from the line extents; a single line follows its script's direction unless it is
+    centred on the page."""
     x0s = [ln.bbox[0] for ln in rb.lines]
     x1s = [ln.bbox[2] for ln in rb.lines]
     if len(rb.lines) == 1:
         centre = (x0s[0] + x1s[0]) / 2
-        return "center" if abs(centre - page_width / 2) < 3 and x0s[0] > 0.15 * page_width else "left"
+        if abs(centre - page_width / 2) < 3 and x0s[0] > 0.15 * page_width:
+            return "center"
+        return "right" if rtl else "left"
 
     def tight(vals):
         return max(vals) - min(vals) <= ALIGN_TOL

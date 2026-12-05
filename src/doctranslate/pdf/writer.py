@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import html as _html
 import logging
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -28,6 +30,8 @@ TIGHT_LINE_HEIGHT = 1.0  # ladder step 3
 FORCED_MIN = 0.05  # step 5 searches down to this scale
 OBSTACLE_MIN_HEIGHT = 2.0  # drawings at most this tall (rules, underlines) do not stop a block growing
 EDGE_TOL = 0.5  # points
+RTL_SOURCE_LINE_HEIGHT = 1.3  # most line height kept from a right-to-left source block
+_BREAK_RE = re.compile(r"[ \t\n\r]+")  # where the layout may break a line (U+00A0 is not one)
 
 
 def _hex(color: int) -> str:
@@ -85,7 +89,7 @@ def _faces(geo: BlockGeo) -> frozenset[tuple[str, bool, bool]]:
 
 def block_css(geo: BlockGeo, line_height: float | None = None, scale: float = 1.0) -> str:
     b = geo.base
-    lh = line_height or (geo.line_height if geo.lines > 1 else DEFAULT_LINE_HEIGHT)
+    lh = line_height or line_height_for(geo)
     return font_css(_faces(geo)) + (
         "\nbody {margin: 0}"
         f"\np {{margin: 0; padding: 0; font-family: ds-{b.family}; font-size: {b.size * scale:.4g}px;"
@@ -108,7 +112,9 @@ def _baseline_offset(family: str, bold: bool, italic: bool, line_height: float) 
 
 
 def line_height_for(geo: BlockGeo) -> float:
-    return geo.line_height if geo.lines > 1 else DEFAULT_LINE_HEIGHT
+    lh = geo.line_height if geo.lines > 1 else DEFAULT_LINE_HEIGHT
+    # Arabic-script leading (Nastaliq ~2x the size) would leave Latin text double-spaced
+    return min(lh, RTL_SOURCE_LINE_HEIGHT) if geo.rtl else lh
 
 
 def text_rect(geo: BlockGeo, line_height: float | None = None, scale: float = 1.0) -> pymupdf.Rect:
@@ -134,14 +140,19 @@ def needed_height(html: str, css: str, width: float) -> float:
 
 def widest_word(target: str, geo: BlockGeo) -> float:
     """Width of the longest word at full size: a word cannot wrap, so the text must shrink until it fits."""
-    widest = 0.0
+    # breaks only at ordinary spaces (not U+00A0), and a word runs on across tags ("ELEVATION" + "[B]")
+    widest = current = 0.0
     for chunk in parse(target):
         if isinstance(chunk, Atom):
             continue
         st = geo.groups.get(chunk.group, geo.base) if chunk.group is not None else geo.base
-        font = font_for(st.family, st.bold or geo.base.bold, st.italic)
-        for word in chunk.text.split():
-            widest = max(widest, font.text_length(word, fontsize=st.size))
+        font = font_for(st.family, st.bold, st.italic)
+        pieces = _BREAK_RE.split(chunk.text)
+        for i, piece in enumerate(pieces):
+            if i > 0:  # a break came before this piece
+                current = 0.0
+            current += font.text_length(piece, fontsize=st.size)
+            widest = max(widest, current)
     return widest
 
 
@@ -265,6 +276,20 @@ def _widened(geo: BlockGeo, rect: pymupdf.Rect, obstacles: list[Box], text_x: tu
     return r
 
 
+def _mirrored(geo: BlockGeo, obstacles: list[Box], text_x: tuple[float, float] | None
+              ) -> tuple[BlockGeo, pymupdf.Rect]:
+    """A right-aligned right-to-left block translated into a left-to-right language: set it left-aligned,
+    from the free space on its left (the page's text margin when nothing is in the way)."""
+    geo = dataclasses.replace(geo, align="left")
+    rect = text_rect(geo)
+    if text_x is not None:
+        left, _ = _free_across(geo.box, obstacles, text_x)
+        if left > text_x[0]:
+            left += geo.base.size  # keep a neighbour's gutter clear
+        rect.x0 = min(rect.x0, left)
+    return geo, rect
+
+
 def _try(geo: BlockGeo, html: str, rect: pymupdf.Rect, y1: float, scale_min: float, word: float
          ) -> tuple[float, float] | None:
     """(line height, scale) of the first of ladder steps 1-3 that fits between rect's sides and y1.
@@ -299,7 +324,10 @@ def fit_block(page: pymupdf.Page, geo: BlockGeo, html: str, obstacles: list[Box]
     """Run the overflow ladder (M2 design §5.5) and write the block at the first step that fits: original
     size, shrunk (to 75%), tightened (line height 1.0, to 75%), grown (into free space below, steps 1-3
     again), forced (any scale). Text is never cut off. Returns the rect used and the event (None at step 1)."""
-    rect = _widened(geo, text_rect(geo), obstacles, text_x)
+    if geo.rtl and geo.align == "right":
+        geo, rect = _mirrored(geo, obstacles, text_x)
+    else:
+        rect = _widened(geo, text_rect(geo), obstacles, text_x)
     lh0 = line_height_for(geo)
 
     def event(step: str, scale: float) -> OverflowEvent:

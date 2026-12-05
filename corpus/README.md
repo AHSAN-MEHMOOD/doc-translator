@@ -1,6 +1,6 @@
 # Test corpus
 
-These are the documents we measure the translator on (spec §10). The PDFs are not committed. `corpus/pdf/` is git-ignored. To rebuild it, run `corpus/fetch.py` for the files that can be downloaded. The Word-exported files are made from the sources in `corpus/wordsrc/` (see below).
+These are the documents we measure the translator on (spec §10). The PDFs are not committed. `corpus/pdf/` is git-ignored. To rebuild it, run `python corpus/fetch.py` for the files that can be downloaded. The Word-exported files are made from the sources in `corpus/wordsrc/` (see below); `fetch.py` lists any that are missing.
 
 The corpus is for internal testing only. Customer documents never go in this folder.
 
@@ -36,3 +36,19 @@ These were made on Windows with Microsoft Word: open the source, then *Export �
 - French source documents.
 
 OHCHR's own UDHR PDFs returned HTTP 403 to scripted downloads.
+
+## Running the corpus
+
+```
+python corpus/fetch.py                                     # download missing PDFs
+python tools/corpus_run.py --directions en:fr,ur:en,ar:en  # translate with Gemini (needs GEMINI_API_KEY)
+python tools/corpus_run.py --provider fake                 # pipeline check without the API
+python tools/corpus_run.py --only nist-csf2-report.pdf --pages 1-20   # the 20-page timing check
+python tools/babeldoc_run.py                               # BabelDOC on the en→fr set (see its docstring)
+python tools/corpus_run.py --images-only                   # redo the images once BabelDOC output exists
+```
+
+Output goes to `corpus/out/` (git-ignored):
+- `<name>.<tgt>.pdf` and its QA file;
+- `<name>.<tgt>/page-NNN.png`: original | ours | BabelDOC, side by side;
+- `summary.csv`: one row per file and direction, with timing, tokens, block counts, overflow steps, and two empty columns for the owner's layout scores (1–5).

@@ -33,6 +33,7 @@ class BlockGeo:
     baseline: float | None = None  # baseline of the first line
     lines: int = 1  # number of text lines in the original
     fit: float = 1.0  # size factor at which the bundled font matches the original font's text width
+    rtl: bool = False  # the source block is right-to-left text
 
 
 @dataclass

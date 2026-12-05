@@ -217,3 +217,22 @@ def test_reader_measures_one_width_fit_per_font(tmp_path):
     fits = {g.fit for g in s.geo.values() if g.base.font == "Helvetica"}
     assert len(fits) == 1
     assert 0.8 <= fits.pop() < 1.0
+
+
+def test_single_rtl_line_is_right_aligned_unless_centred():
+    from doctranslate.pdf.group import align_of
+
+    assert align_of(RawBlock(0, [_row(430, 523, 100)]), 595, rtl=True) == "right"
+    assert align_of(RawBlock(0, [_row(250, 345, 100)]), 595, rtl=True) == "center"
+    assert align_of(RawBlock(0, [_row(72, 165, 100)]), 595) == "left"
+
+
+def test_width_fit_for_nastaliq_fonts_is_fixed():
+    # Nastaliq sizes run large next to Latin text, and widths cannot be compared across scripts
+    from doctranslate.pdf.reader import NASTALIQ_FIT, width_fit
+
+    assert width_fit("UrduTypesetting", 0, 0) == NASTALIQ_FIT == 0.75
+    assert width_fit("JameelNooriNastaleeq", 0, 0) == 0.75
+    assert width_fit("Calibri", 86.0, 100.0) == 0.86
+    assert width_fit("Calibri", 50.0, 100.0) == 0.8
+    assert width_fit("Arial", 0, 0) == 1.0

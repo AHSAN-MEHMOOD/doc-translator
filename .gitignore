@@ -12,3 +12,5 @@ spikes/output/
 .superpowers/
 spikes/fonts/
 corpus/pdf/
+.venv-babeldoc/
+corpus/out/

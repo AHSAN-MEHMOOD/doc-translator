@@ -179,3 +179,11 @@ def test_engine_leaves_prefailed_blocks_untouched():
     stats = _engine(fp).translate_document(doc)
     assert bad.status == BlockStatus.FAILED and bad.error == "unreadable source text" and bad.target == bad.source
     assert _sent_ids(fp) == ["b0"] and stats.translated == 1
+
+
+def test_engine_rejects_malformed_tags_in_a_reply_instead_of_crashing():
+    # a model reply with nested group tags aborted a whole 26-page PDF run (wiki-en-lahore)
+    doc = _doc("Total <g1>amount</g1> due <g2>now</g2>", "Hello world")
+    stats = _engine(_Canned({"b0": "<g1>montant <g2>total</g2></g1> dû", "b1": "سلام دنیا"})).translate_document(doc)
+    assert doc.blocks[0].status == BlockStatus.FAILED and "tag" in doc.blocks[0].error
+    assert doc.blocks[1].status == BlockStatus.TRANSLATED and stats.failed == 1

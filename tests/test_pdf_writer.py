@@ -182,3 +182,17 @@ def test_writer_keeps_link_colour_and_adds_no_underline(tmp_path):
     box = pymupdf.Rect(sp["bbox"]) + (0, 0, 0, 4)
     assert not [d for d in page.get_drawings() if d["rect"].height < 2 and d["rect"].intersects(box)]
     assert page.get_links()
+
+
+def test_widest_word_keeps_no_break_spaces_and_runs_across_tags():
+    # the layout cannot break at U+00A0 nor between "ELEVATION" and its footnote mark: one word for the bound
+    from doctranslate.pdf.fonts import font_for
+    from doctranslate.pdf.session import BlockGeo, SpanStyle
+    from doctranslate.pdf.writer import widest_word
+
+    base = SpanStyle("Helvetica-Bold", 10.0, 0, True, False, False, "sans")
+    sup = SpanStyle("Helvetica", 8.0, 0, False, False, True, "sans")
+    geo = BlockGeo(0, (0, 0, 100, 12), [], base, {1: sup})
+    bold = font_for("sans", True, False)
+    alone = bold.text_length("HIGHEST\xa0ELEVATION", fontsize=10)
+    assert widest_word("HIGHEST\xa0ELEVATION<g1>[B]</g1>", geo) > alone + 5

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from doctranslate.pdf.extract import (
 )
 from doctranslate.pdf.fonts import font_for
 from doctranslate.pdf.group import RawBlock, align_of, group_lines, line_height_of, to_tagged, unreadable
+from doctranslate.pdf.rtl import is_rtl_text
 from doctranslate.pdf.session import BlockGeo, Box, PdfSession
 
 log = logging.getLogger(__name__)
@@ -23,6 +25,8 @@ log = logging.getLogger(__name__)
 FIGURE_MAX_AREA = 0.3  # images covering less of the page than this may be figures ...
 FIGURE_MAX_LINES = 6  # ... and text over a figure is kept only if it is a few labels, not a story
 FIT_MIN = 0.8  # the width fit never sets text smaller than this share of the original size
+NASTALIQ_FIT = 0.75  # Nastaliq sizes run large next to Latin text (Urdu Typesetting 16pt ~ Latin 12pt)
+_NASTALIQ_RE = re.compile(r"nastaliq|nastaleeq|urdu ?typesetting|jameel|nafees|noori", re.I)
 
 
 def _inside_any(line: Line, boxes: list[Box]) -> bool:
@@ -78,6 +82,16 @@ def _measure_widths(lines: list[Line], ink: Counter, bundled: Counter) -> None:
             st = sp.style
             ink[st.font] += chars[-1].bbox[2] - chars[0].bbox[0]
             bundled[st.font] += font_for(st.family, st.bold, st.italic).text_length(sp.text.strip(), fontsize=st.size)
+
+
+def width_fit(font: str, ink: float, bundled: float) -> float:
+    """Size factor at which the bundled font matches the original's text width (FIT_MIN..1). Nastaliq fonts get
+    a fixed factor: their widths cannot be compared with Latin text."""
+    if _NASTALIQ_RE.search(font):
+        return NASTALIQ_FIT
+    if bundled <= 0:
+        return 1.0
+    return min(1.0, max(FIT_MIN, ink / bundled))
 
 
 def reading_order(blocks: list[RawBlock], page_width: float, rtl: bool = False) -> list[RawBlock]:
@@ -150,11 +164,12 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
 
     classify(pages, page_rects, body_size(pages), objects, rules)
     # Noto is wider than most fonts (Calibri, Times): one factor per font keeps paragraphs at one size
-    fit = {f: min(1.0, max(FIT_MIN, ink[f] / bundled[f])) for f in ink if bundled[f] > 0}
+    fit_cache: dict[str, float] = {}
 
     for pno, blocks in enumerate(pages):
         width = page_rects[pno].width
         for n, rb in enumerate(blocks):
+            rtl = is_rtl_text(rb.text)
             tagged, base, groups, rects = to_tagged(rb)
             if not tagged:
                 continue
@@ -164,8 +179,9 @@ def read_pdf(path: Path, source_lang: str, target_lang: str) -> tuple[Document, 
             doc.blocks.append(block)
             session.geo[block.id] = BlockGeo(
                 page=pno, box=rb.bbox, span_rects=rects, base=base, groups=groups,
-                align=align_of(rb, width), line_height=line_height_of(rb), marker=rb.marker,
-                baseline=rb.lines[0].baseline, lines=len(rb.lines), fit=round(fit.get(base.font, 1.0), 3),
+                align=align_of(rb, width, rtl), line_height=line_height_of(rb), marker=rb.marker,
+                baseline=rb.lines[0].baseline, lines=len(rb.lines), rtl=rtl,
+                fit=fit_cache.setdefault(base.font, round(width_fit(base.font, ink[base.font], bundled[base.font]), 3)),
             )
     pdf.close()
     log.info("read %d blocks from %d pages (%d scanned)", len(doc.blocks), session.page_count, len(scanned))

@@ -195,7 +195,11 @@ class TranslationEngine:
             return "empty translation"
         if _XML_ILLEGAL.search(translated):
             return "control character in translation"
-        if not _has_letters(TOKEN_RE.sub("", plain_text(translated))):
+        try:
+            text = plain_text(translated)
+        except TagError as e:  # a malformed reply is this unit's failure, never the whole document's
+            return f"invalid tags in translation: {e}"
+        if not _has_letters(TOKEN_RE.sub("", text)):
             return "translation has no text (only tags or symbols)"
         missing = missing_tokens(translated, u.masked.tokens)
         if missing:

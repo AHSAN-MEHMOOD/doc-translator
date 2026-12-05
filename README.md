@@ -67,6 +67,30 @@ Not supported yet:
 
 Urdu PDFs made in Word with the Nastaliq font "Urdu Typesetting" store letter dots separately, so some letters are read without their dots. The QA file warns when this happens.
 
+## Run the website
+
+A local website explains the tool and runs it: upload a file, choose the languages, watch the progress, check the result and download it.
+
+```bash
+.venv/Scripts/python -m pip install -e .[web]      # FastAPI, Uvicorn, Jinja2, python-multipart
+.venv/Scripts/doctranslate serve                  # http://127.0.0.1:8000
+```
+
+| Option | Meaning |
+|---|---|
+| `--host`, `--port` | Default `127.0.0.1` and `8000`. It listens on this machine only unless you change the host. |
+| `--data DIR` | Where jobs live. Default `./web-data`: a `jobs.sqlite` file and one folder per job (`jobs/<id>/`). |
+| `--demo` | Use the offline fake translator. This is also the mode when no `GEMINI_API_KEY`/`GOOGLE_API_KEY` is set. |
+| `--retention-hours N` | Hours after a job ends before its files and record are deleted. Default `24`. |
+| `--model`, `--thinking` | Gemini settings, as for `translate`. |
+
+- **Demo mode.** Every page shows a "Demo mode" notice. Files go through every step, but their text only changes form: Latin text is put in capitals, or letters are swapped into the target script. The layout is real; the wording is not a translation.
+- **Jobs.** One job runs at a time, in the background. A job that was running when the server stopped runs again from the start when it restarts; the translation cache makes that cheap.
+- **Retention.** A cleanup pass runs at start and every 10 minutes. It deletes jobs that ended more than the retention time ago, and folders with no job. "Delete the files now" on the job page deletes them at once.
+- **Logs** record job ids, file types, language codes and counts, never document text or file names.
+- **Home page examples.** `python tools/make_showcase.py` translates one page each of three public corpus PDFs with Gemini and writes before/after images to `src/doctranslate/web/static/showcase/`. Until it has run, the examples section shows the original pages and says the translation appears after the first real run. It refuses the fake translator unless `--allow-fake` is given, and then marks the examples "demo output".
+- **Before it goes online:** settle the PyMuPDF licence (below), and run on a paid Gemini key: the privacy page says documents are not used for training only when the service runs on a paid key.
+
 ## Licences of what we ship
 
 - **PyMuPDF** (the PDF engine) is AGPL-3.0 or Artifex commercial. It is fine for development and internal testing. Before customers pay (milestone M4), either buy the Artifex commercial licence or release the service's source under AGPL. `pymupdf_layout` and `pymupdf4llm` must never be used: they are PolyForm Noncommercial, which rules out commercial use even under AGPL.

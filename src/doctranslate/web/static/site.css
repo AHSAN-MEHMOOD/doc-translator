@@ -92,3 +92,7 @@ body.app main > section.app-section {
 @media (max-width: 419px) {
   .nav:not(.is-open) .nav__actions + .nav__toggle { margin-left: auto; }
 }
+
+/* a short app page: the footer sits at the window's foot, never above a strip of ground */
+body.app { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; }
+body.app > main { flex: 1 0 auto; }

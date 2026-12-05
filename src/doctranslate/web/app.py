@@ -5,6 +5,7 @@ Runs locally; binds to 127.0.0.1 by default. Never logs document text.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -41,8 +42,48 @@ PROFILES = [  # what each profile asks the translator to do (profile_data/*.toml
     {"id": "ngo", "label": "NGO and public information",
      "note": "Asks for plain words and short sentences a general reader understands."},
     {"id": "academic", "label": "Academic",
-     "note": "Asks for the field's standard terms and keeps citations, equations and units as written."},
+     "note": "Asks for the field's standard terms, with citations, equations and units left as written."},
 ]
+
+
+_SHOWCASE_FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.png")
+
+# The examples section before tools/make_showcase.py has run: the original page, never a made-up result.
+PLACEHOLDER_EXAMPLES = [
+    {"title": "Universal Declaration, page 1", "source_lang": "English", "target_lang": "French",
+     "before": "/static/img/original-udhr-en.png"},
+    {"title": "Mutual NDA, cover page", "source_lang": "English", "target_lang": "French",
+     "before": "/static/img/original-nda-en.png"},
+    {"title": "Universal Declaration in Arabic, page 1", "source_lang": "Arabic",
+     "target_lang": "English", "before": "/static/img/original-udhr-ar.png"},
+]
+
+
+def _asset_version() -> str:
+    """A number that changes when any static file changes, so browsers fetch the new CSS and scripts."""
+    files = [p for p in (PACKAGE / "static").rglob("*") if p.is_file()]
+    return str(int(max((p.stat().st_mtime for p in files), default=0)))
+
+
+def load_showcase(directory: Path) -> list[dict]:
+    """The before/after pairs tools/make_showcase.py wrote; [] when there are none or the file is unreadable."""
+    try:
+        entries = json.loads((directory / "showcase.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    examples = []
+    for e in entries if isinstance(entries, list) else []:
+        try:
+            before, after = str(e["before"]), str(e["after"])
+            if not (_SHOWCASE_FILE.fullmatch(before) and _SHOWCASE_FILE.fullmatch(after)):
+                continue
+            examples.append({"title": str(e["title"]), "note": str(e.get("note") or ""),
+                             "source_lang": get_language(e["source_lang"]).name,
+                             "target_lang": get_language(e["target_lang"]).name,
+                             "before": f"/showcase/{before}", "after": f"/showcase/{after}"})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return examples
 
 
 def _default_cache() -> str:
@@ -155,13 +196,26 @@ def create_app(settings: Settings) -> FastAPI:
 
     templates = Jinja2Templates(directory=str(PACKAGE / "templates"))
     templates.env.globals.update(demo=demo, retention_hours=settings.retention_hours,
-                                 max_upload_mb=settings.max_upload_mb)
+                                 max_upload_mb=settings.max_upload_mb, asset_v=_asset_version())
     app.mount("/static", StaticFiles(directory=str(PACKAGE / "static")), name="static")
     app.state.templates = templates
 
     def page(request: Request, name: str, status: int = 200, **context):
         return templates.TemplateResponse(request, name, {"page": name.removesuffix(".html"), **context},
                                           status_code=status)
+
+    @app.get("/", response_class=HTMLResponse)
+    def home_page(request: Request):
+        return page(request, "home.html", examples=load_showcase(settings.showcase_dir),
+                    placeholders=PLACEHOLDER_EXAMPLES, profiles={p["id"]: p for p in PROFILES},
+                    languages=all_languages())
+
+    @app.get("/showcase/{name}")
+    def showcase_file(name: str):
+        path = settings.showcase_dir / name
+        if not _SHOWCASE_FILE.fullmatch(name) or not path.is_file():
+            return _error(404, "Not found.")
+        return FileResponse(path, media_type="image/png")
 
     @app.get("/translate", response_class=HTMLResponse)
     def translate_page(request: Request):

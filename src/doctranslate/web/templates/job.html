@@ -48,4 +48,4 @@
 </section>
 <script type="application/json" id="job-data">{{ job_data|tojson }}</script>
 {% endblock %}
-{% block scripts %}<script src="/static/job.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/job.js?v={{ asset_v }}" defer></script>{% endblock %}

@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+{% block title %}DocTranslate: document translation that keeps the layout{% endblock %}
+{% block body_class %}home{% endblock %}
+{% block head %}
+<link href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;600&family=Noto+Nastaliq+Urdu:wght@400&display=swap" rel="stylesheet">
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="/static/assets/moments/moments.js?v={{ asset_v }}"><link rel="modulepreload" href="/static/assets/moments/lib.js?v={{ asset_v }}"><link rel="modulepreload" href="/static/assets/moments/marquee-row/moment.js?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/home.css?v={{ asset_v }}">
+{% endblock %}
+{% set native = {"en": "English", "ur": "اردو", "ar": "العربية", "fa": "فارسی", "ps": "پښتو", "sd": "سنڌي",
+                 "he": "עברית", "fr": "Français", "de": "Deutsch", "es": "Español", "tr": "Türkçe",
+                 "zh": "中文", "hi": "हिन्दी"} %}
+{% block content %}
+<section class="hero hero--split" id="hero" data-enter aria-labelledby="hero-h">
+  <div class="wrap"><div class="hero-text grid hero__grid">
+    <div class="hero__text span-5">
+      <p class="hero__kicker"><span class="dot" aria-hidden="true"></span>Word and PDF files · 13 languages</p>
+      <h1 id="hero-h">Document translation that keeps the layout</h1>
+      <p class="hero__lead">Upload a Word or PDF file and get the same document back in another language, with its headings, tables and columns where they were. Urdu and Arabic are set right to left.</p>
+      <div class="btn-row"><a class="btn btn--primary" href="/translate">Translate a document<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="#how">See the three steps</a></div>
+    </div>
+    <div class="hero__media span-6 start-7 docs-stage">
+      <figure class="paper paper--en"><span class="paper__tag">English · .docx</span><img src="/static/img/agreement-en.png" alt="A services agreement in English: a heading, two numbered clauses and a fee table" width="680" height="367" fetchpriority="high"></figure>
+      <figure class="paper paper--ur" lang="ur"><span class="paper__tag">Urdu · .docx</span><img src="/static/img/agreement-ur.png" alt="The same agreement translated into Urdu by DocTranslate, set right to left with the table columns mirrored" width="680" height="367"></figure>
+      <div class="ly-float">
+        <div class="ly-float__row"><span class="ly-live">Measured</span><span>English to French</span></div>
+        <div class="ly-float__title">NIST CSF 2.0 pages 1–20 in 57 s</div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<section class="section" id="rtl" aria-labelledby="rtl-h">
+  <div class="wrap">
+    <div class="grid grid--middle fill rtl-grid">
+      <div class="span-5 stack-5">
+        <div class="section-head">
+          <h2 id="rtl-h">Urdu and Arabic, right to left. <span class="muted">Set the way a reader of each expects.</span></h2>
+        </div>
+        <ul class="rows rtl-rows">
+          <li><span class="rows__name">Paragraphs</span><span class="rows__value">Run right to left, alignment mirrored</span></li>
+          <li><span class="rows__name">Tables</span><span class="rows__value">Columns in right-to-left order</span></li>
+          <li><span class="rows__name">Fonts</span><span class="rows__value">Noto Nastaliq for Urdu, Noto Naskh for Arabic</span></li>
+          <li><span class="rows__name">PDF</span><span class="rows__value">Urdu and Arabic into English now; PDF output in Urdu and Arabic next</span></li>
+        </ul>
+      </div>
+      <div class="span-6 start-7">
+        <div class="frame rtl-frame">
+          <figure class="paper" lang="ur"><img src="/static/img/report-ur.png" alt="A one-page Word report translated into Urdu by DocTranslate: header, links, a footnote mark, a text box and the page number, all right to left" width="680" height="523" loading="lazy"></figure>
+        </div>
+      </div>
+    </div>
+    <div class="langs marquee-row" aria-label="The 13 languages">
+      <div data-moment="marquee-row" data-moment-opts='{"speed": 28}'>
+        <ul class="mo-mq__track">{% for l in languages %}<li lang="{{ l.code }}"{% if l.rtl %} dir="rtl"{% endif %}>{{ native[l.code] }}</li>{% endfor %}</ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="how" aria-labelledby="how-h">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 id="how-h">Three steps from upload to download. <span class="muted">Same file, same format.</span></h2>
+    </div>
+    <ol class="grid steps fill">
+      <li class="card card--open span-4">
+        <img class="step-ic" src="/static/assets/icons/word.svg" alt="" width="36" height="36">
+        <div class="panel step-panel">
+          <div class="mini-drop"><img class="ic ic-40" src="/static/assets/icons/word.svg" alt="" width="40" height="40"><span><b>agreement.docx</b><small>48 KB · drop another file to replace it</small></span></div>
+        </div>
+        <h3>1. Upload the file</h3>
+        <p>A Word or text-based PDF file up to {{ max_upload_mb }} MB.</p>
+      </li>
+      <li class="card card--open span-4">
+        <img class="step-ic" src="/static/assets/icons/ui-languages.svg" alt="" width="36" height="36">
+        <div class="panel step-panel">
+          <div class="mini-form">
+            <span class="mini-field"><small>From</small>English</span>
+            <span class="mini-field"><small>To</small>Urdu</span>
+            <span class="mini-field mini-field--wide"><small>Style</small>Legal</span>
+          </div>
+        </div>
+        <h3>2. Choose the languages</h3>
+        <p>Pick a style for the wording, and add a glossary for terms that must not change.</p>
+      </li>
+      <li class="card card--open span-4">
+        <img class="step-ic" src="/static/assets/icons/ui-download.svg" alt="" width="36" height="36">
+        <div class="panel step-panel">
+          <ul class="mini-qa">
+            <li><span>Translated</span><b>263 blocks</b></li>
+            <li><span>Kept as they are</span><b>15 blocks</b></li>
+            <li><span>Not translated</span><b>0 blocks</b></li>
+          </ul>
+        </div>
+        <h3>3. Download the same layout</h3>
+        <p>With a check of what was translated and what was kept as it is.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="section" id="examples" aria-labelledby="examples-h">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 id="examples-h">Example documents, before and after. <span class="muted">Public UN and Common Paper files.</span></h2>
+    </div>
+    <ul class="grid examples fill">
+      {% if examples %}
+      {% for e in examples[:3] %}
+      <li class="card card--open span-4 example">
+        <div class="pair">
+          <img src="{{ e.before }}" alt="{{ e.title }}, original in {{ e.source_lang }}" loading="lazy">
+          <img src="{{ e.after }}" alt="{{ e.title }}, translated into {{ e.target_lang }} by DocTranslate" loading="lazy">
+        </div>
+        <h3>{{ e.title }}</h3>
+        <p>{{ e.source_lang }} to {{ e.target_lang }}{% if e.note %} · {{ e.note }}{% endif %}</p>
+      </li>
+      {% endfor %}
+      {% else %}
+      {% for e in placeholders %}
+      <li class="card card--open span-4 example">
+        <div class="pair">
+          <img src="{{ e.before }}" alt="{{ e.title }}, original in {{ e.source_lang }}" loading="lazy">
+          <div class="pair__wait"><span>Translated example appears here after the first real run</span></div>
+        </div>
+        <h3>{{ e.title }}</h3>
+        <p>{{ e.source_lang }} to {{ e.target_lang }}</p>
+      </li>
+      {% endfor %}
+      {% endif %}
+    </ul>
+  </div>
+</section>
+
+<section class="section" id="keeps" aria-labelledby="keeps-h">
+  <div class="wrap grid grid--middle">
+    <div class="span-6 stack-5">
+      <div class="section-head">
+        <h2 id="keeps-h">What the file keeps. <span class="muted">The text is replaced in place; the rest is the original.</span></h2>
+      </div>
+      <div class="keeps-cols">
+        <div>
+          <p class="keeps-cols__head"><img class="ic" src="/static/assets/icons/word.svg" alt="" width="28" height="28">Word files</p>
+          <ul class="keep-list">
+            <li>Headings, lists and styles</li>
+            <li>Tables and merged cells</li>
+            <li>Headers, footers, page numbers</li>
+            <li>Footnotes and comments</li>
+            <li>Links, fields, text boxes</li>
+          </ul>
+        </div>
+        <div>
+          <p class="keeps-cols__head"><img class="ic" src="/static/assets/icons/pdf2.svg" alt="" width="28" height="28">PDF files</p>
+          <ul class="keep-list">
+            <li>Columns and reading order</li>
+            <li>Fonts, sizes and colours</li>
+            <li>Links on the new text</li>
+            <li>Images and backgrounds</li>
+            <li>Long lines fitted to the box</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="span-6 start-7">
+      <div class="frame keeps-frame">
+        <figure class="paper"><img src="/static/img/report-en.png" alt="A one-page Word report with a header, a link, a footnote, a text box, a table and a page number: the parts a translation keeps" width="680" height="523" loading="lazy"></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="who" aria-labelledby="who-h">
+  <div class="wrap grid grid--middle">
+    <div class="span-6">
+      <div class="section-head">
+        <h2 id="who-h">Four styles for four kinds of reader.</h2>
+      </div>
+      <ul class="who-list">
+        <li class="who-item"><h3>Law firms</h3><p>The legal style asks for {{ profiles.legal.note[9:] }}</p></li>
+        <li class="who-item"><h3>NGOs</h3><p>The NGO style asks for {{ profiles.ngo.note[9:] }}</p></li>
+        <li class="who-item"><h3>Students and researchers</h3><p>The academic style asks for {{ profiles.academic.note[9:] }}</p></li>
+        <li class="who-item"><h3>Businesses</h3><p>The general style asks for {{ profiles.general.note[9:] }}</p></li>
+      </ul>
+    </div>
+    <div class="span-6 start-7">
+      <div class="frame who-frame">
+        <div class="who-ui" data-ui aria-hidden="true">
+          <span class="who-ui__label">Style</span>
+          <span class="who-ui__select">Legal</span>
+          <span class="who-ui__note">{{ profiles.legal.note }}</span>
+          <span class="who-ui__label">Glossary (optional)</span>
+          <span class="who-ui__file"><img src="/static/assets/icons/ui-check.svg" alt="" width="16" height="16">terms.csv</span>
+          <code class="who-ui__csv">source,target<br>Licensor,لائسنس دہندہ<br>Acme Software Ltd,</code>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section ground-inverse" id="privacy" aria-labelledby="privacy-h">
+  <div class="wrap grid grid--middle">
+    <div class="span-5 section-head">
+      <h2 id="privacy-h">Your files are deleted after {{ retention_hours|int }} hours.</h2>
+      <p>Or straight away, with the button under your download.</p>
+      <a class="link" href="/privacy">Read how files are handled</a>
+    </div>
+    <div class="span-6 start-7 stack-5">
+    <div class="frame privacy-ui" data-ui aria-hidden="true">
+      <p class="privacy-ui__done"><img src="/static/assets/icons/ui-check.svg" alt="" width="20" height="20">Your translated file is ready.</p>
+      <span class="btn btn--primary privacy-ui__btn">Download agreement.ur.docx</span>
+      <p class="privacy-ui__when">The files are deleted on Sunday 6 December at 14:30.</p>
+      <p class="privacy-ui__del"><img src="/static/assets/icons/ui-trash-2.svg" alt="" width="18" height="18">Delete the files now</p>
+    </div>
+    <ul class="rows privacy-rows">
+      <li><span class="rows__name">Retention</span><span class="rows__value">Upload and result deleted {{ retention_hours|int }} hours after the translation ends</span></li>
+      <li><span class="rows__name">Logs</span><span class="rows__value">Job ids, languages and counts; never your text or file name</span></li>
+      <li><span class="rows__name">Training</span><span class="rows__value">Not used for training when the service runs on a paid Gemini key</span></li>
+    </ul>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="faq" aria-labelledby="faq-h">
+  <div class="wrap">
+    <div class="section-head">
+      <h2 id="faq-h">Questions about files and languages.</h2>
+    </div>
+    <div class="faq faq-cols">
+      <div class="faq__item"><h3>Which files can I translate?</h3><p>Word (.docx) and PDF files with real text, up to {{ max_upload_mb }} MB. You get the same format back.</p></div>
+      <div class="faq__item"><h3>Which languages?</h3><p>English, Urdu, Arabic, Persian, Pashto, Sindhi, Hebrew, French, German, Spanish, Turkish, Chinese and Hindi, in any direction.</p></div>
+      <div class="faq__item"><h3>Can it read scanned PDFs?</h3><p>Not yet. A scan is a picture of text, and the file is refused with a message saying so.</p></div>
+      <div class="faq__item"><h3>How long does it take?</h3><p>About three seconds a page for ordinary documents: NIST CSF 2.0 pages 1–20 in 57 s.</p></div>
+      <div class="faq__item"><h3>Can a PDF come back in Urdu or Arabic?</h3><p>Not yet. Translate the Word file into Urdu or Arabic today; PDF output in those languages comes next.</p></div>
+      <div class="faq__item"><h3>What is demo mode?</h3><p>With no translation service connected, the file goes through every step but its text only changes form. It shows the layout, not a translation.</p></div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block footer %}
+<footer class="footer closing footer--dark ground-inverse" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--type">
+      <div class="section-head">
+        <h2 id="close-h">Translate a document</h2>
+        <p>Word or PDF, up to {{ max_upload_mb }} MB, deleted after {{ retention_hours|int }} hours.</p>
+      </div>
+      <a class="btn btn--primary btn--xl btn--wide" href="/translate">Translate a document<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="#top"><span class="mark" data-mark="dots" aria-hidden="true"></span>DocTranslate</a>
+          <p class="footer__lede">Word and PDF translation that keeps the layout.</p>
+        </div>
+        <div class="span-2 start-7 footer__col"><h3>Tool</h3><ul><li><a href="/translate">Translate</a></li><li><a href="#how">Steps</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Languages</h3><ul><li><a href="#rtl">Urdu and Arabic</a></li><li><a href="#examples">Examples</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="#faq">Questions</a></li><li><a href="/privacy">Privacy</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 DocTranslate &nbsp; <a href="/privacy">Privacy</a></span>
+        <span>Example pages: UN, Common Paper (CC BY 4.0). Product names and logos are trademarks of their owners.</span>
+      </div>
+    </div>
+  </div>
+</footer>
+{% endblock %}

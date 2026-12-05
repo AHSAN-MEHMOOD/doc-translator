@@ -84,3 +84,11 @@ body.app main > section.app-section {
   .job__preview { min-height: 320px; padding: var(--s-4); }
   .job--docx .job__preview { display: none; }
 }
+
+/* the nav's button: in the bar from 420px; below, only in the open menu sheet (it ran off a 320px screen) */
+@media (max-width: 419px) {
+  .nav:not(.is-open) .nav__actions { display: none; }
+}
+@media (max-width: 419px) {
+  .nav:not(.is-open) .nav__actions + .nav__toggle { margin-left: auto; }
+}

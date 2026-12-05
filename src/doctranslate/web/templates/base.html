@@ -17,12 +17,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/assets/system.css">
-<link rel="stylesheet" href="/static/assets/ui/cards.css">
-<link rel="stylesheet" href="/static/assets/motion/motion.css">
-<link rel="stylesheet" href="/static/assets/backgrounds/backgrounds.css">
-<link rel="stylesheet" href="/static/assets/layout/layout.css">
-<link rel="stylesheet" href="/static/assets/icons/icon.css">
+<link rel="stylesheet" href="/static/assets/system.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/assets/ui/cards.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/assets/motion/motion.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/assets/backgrounds/backgrounds.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/assets/layout/layout.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/assets/icons/icon.css?v={{ asset_v }}">
 <style>
 :root {
   --p-bg: #eef0f3; --p-surface: #e2e5ea; --p-ink: #0b0c0e; --p-muted: #5d6470;
@@ -38,10 +38,10 @@
   --ly-scale: 0.97;
 }
 </style>
-<link rel="stylesheet" href="/static/site.css">
+<link rel="stylesheet" href="/static/site.css?v={{ asset_v }}">
 {% block head %}{% endblock %}
 <script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
-<script src="/static/assets/backgrounds/backgrounds.js"></script>
+<script src="/static/assets/backgrounds/backgrounds.js?v={{ asset_v }}"></script>
 </head>
 <body class="{% block body_class %}app{% endblock %}">
 <!-- type: software (a document translation tool)
@@ -80,9 +80,9 @@
 </footer>
 {% endblock %}
 
-<script type="module" src="/static/assets/system.js"></script>
-<script type="module" src="/static/assets/motion/motion.js"></script>
-<script type="module" src="/static/assets/layout/layout.js"></script>
+<script type="module" src="/static/assets/system.js?v={{ asset_v }}"></script>
+<script type="module" src="/static/assets/motion/motion.js?v={{ asset_v }}"></script>
+<script type="module" src="/static/assets/layout/layout.js?v={{ asset_v }}"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

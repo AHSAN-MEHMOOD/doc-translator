@@ -62,4 +62,4 @@
 </section>
 <script type="application/json" id="profile-notes">{{ profile_notes|tojson }}</script>
 {% endblock %}
-{% block scripts %}<script src="/static/translate.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/translate.js?v={{ asset_v }}" defer></script>{% endblock %}

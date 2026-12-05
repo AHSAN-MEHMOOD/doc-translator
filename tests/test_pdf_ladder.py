@@ -176,3 +176,32 @@ def test_rtl_source_line_height_is_capped_for_latin_text():
     geo = dataclasses.replace(_geo(3, 2.0), rtl=True)
     assert line_height_for(geo) == 1.3
     assert line_height_for(_geo(3, 2.0)) == 2.0
+
+
+def _one_path_table(page):
+    """A 2×2 table drawn as ONE path (outer box plus inner rules), as many generators do."""
+    sh = page.new_shape()
+    sh.draw_rect(pymupdf.Rect(60, 90, 400, 200))
+    sh.draw_line((180, 90), (180, 200))
+    sh.draw_line((60, 125), (400, 125))
+    sh.finish(color=(0, 0, 0), width=0.5)
+    sh.commit()
+
+
+def test_widening_and_growing_stay_inside_the_table_cell():
+    from doctranslate.pdf.fonts import font_for
+    from doctranslate.pdf.writer import _page_obstacles
+
+    page = _page()
+    _one_path_table(page)
+    obstacles = _page_obstacles(page)
+    geo = _geo(1, 1.2, y0=100, width=100)  # a label in the top-left cell: x 72-172, cell ends at x 180, y 125
+    font, words = font_for("serif", False, False), []
+    while font.text_length(" ".join(words), fontsize=SIZE) < 160:
+        words.append(WORDS[len(words) % len(WORDS)])
+    rect, _ = fit_block(page, geo, build_html(" ".join(words), geo), obstacles, 780, text_x=(60, 523))
+    assert rect[2] <= 180 and rect[3] <= 125 + 0.5
+    geo2 = _geo(1, 1.2, y0=100, width=100)
+    rect, ev = fit_block(_page(), geo2, build_html(_text(geo2, 1) + " " + " ".join(WORDS * 2), geo2),
+                         obstacles, 780, text_x=(60, 523))
+    assert rect[3] <= 125 + 0.5 and rect[2] <= 180

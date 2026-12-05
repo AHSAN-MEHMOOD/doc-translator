@@ -286,6 +286,8 @@ def _free_across(box: Box, obstacles: list[Box], text_x: tuple[float, float]) ->
             left = max(left, ox1)
         elif ox0 >= x1 - EDGE_TOL:
             right = min(right, ox0)
+        elif ox0 <= x0 + EDGE_TOL and ox1 >= x1 - EDGE_TOL and oy0 <= y0 + EDGE_TOL and oy1 >= y1 - EDGE_TOL:
+            left, right = max(left, ox0), min(right, ox1)  # a cell or panel around the line: stay inside it
     return left, right
 
 
@@ -407,8 +409,18 @@ def write_block(page: pymupdf.Page, block_id: str, target: str, geo: BlockGeo, s
 
 
 def _page_obstacles(page: pymupdf.Page) -> list[Box]:
+    """Images and drawings, screen coordinates. A path of several items (a whole table drawn as one path) gives
+    each line and box on its own, so its rules become cell borders instead of one box around the table."""
     out = [_on_screen(page, i["bbox"]) for i in page.get_image_info()]
     for d in page.get_drawings():
+        items = d["items"]
+        if len(items) > 1 and all(it[0] in ("l", "re") for it in items):
+            for it in items:
+                r = pymupdf.Rect(it[1], it[2]) if it[0] == "l" else pymupdf.Rect(it[1])
+                r = pymupdf.Rect(_on_screen(page, r))
+                if r.height > OBSTACLE_MIN_HEIGHT or r.width > OBSTACLE_MIN_HEIGHT:  # a rule either way
+                    out.append(tuple(r))
+            continue
         r = pymupdf.Rect(_on_screen(page, d["rect"]))
         if r.height > OBSTACLE_MIN_HEIGHT:  # vertical lines count too (zero width)
             out.append(tuple(r))

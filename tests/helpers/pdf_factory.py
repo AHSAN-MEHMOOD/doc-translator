@@ -162,6 +162,16 @@ def ocr_layer_pdf(tmp_path: Path) -> Path:
     return _save(doc, path)
 
 
+def text_under_image_pdf(tmp_path: Path) -> Path:
+    """Page 1 ordinary text; page 2 a scan whose (visible-mode) OCR text was drawn first, under the page image."""
+    path = tmp_path / "under_image.pdf"
+    doc = _new(2)
+    _lines(doc[0], 72, 100, PARA_1)
+    _lines(doc[1], 72, 100, PARA_1 + PARA_2)
+    doc[1].insert_image(doc[1].rect, pixmap=_gray_pixmap(), keep_proportion=False)
+    return _save(doc, path)
+
+
 def rotated_page_pdf(tmp_path: Path, rotation: int = 90) -> Path:
     """A landscape page as pdflscape or a viewer's "rotate and save" makes it: /Rotate 90 (or 270), with the
     text drawn turned the other way so that it reads upright on screen."""

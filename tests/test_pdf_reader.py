@@ -8,7 +8,7 @@ from doctranslate.pdf.extract import EncryptedPdfError, ScannedPdfError
 from doctranslate.pdf.reader import read_pdf
 from tests.helpers.pdf_factory import (
     encrypted_pdf, ocr_layer_pdf, scanned_pdf, simple_pdf, special_pdf, table_pdf, tight_pdf, two_column_pdf,
-    unmapped_pdf, outlined_pdf, background_pdf, sidebar_pdf,
+    unmapped_pdf, outlined_pdf, background_pdf, sidebar_pdf, text_under_image_pdf,
 )
 from doctranslate.pdf.extract import Char, Line, Span
 from doctranslate.pdf.group import RawBlock, to_tagged, unreadable
@@ -75,6 +75,13 @@ def test_preflight_refuses_scanned(tmp_path):
 def test_preflight_treats_invisible_text_layer_as_scanned(tmp_path):
     with pytest.raises(ScannedPdfError):
         read_pdf(ocr_layer_pdf(tmp_path), "en", "fr")
+
+
+def test_text_hidden_under_a_page_image_counts_as_scanned(tmp_path):
+    # the reader cannot see the page image's words; translating the hidden layer would print over the scan
+    doc, s = read_pdf(text_under_image_pdf(tmp_path), "en", "fr")
+    assert s.scanned_pages == [2]
+    assert {s.geo[b.id].page for b in doc.blocks} == {0}
 
 
 def test_reader_refuses_encrypted(tmp_path):

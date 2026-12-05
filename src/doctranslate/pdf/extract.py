@@ -80,17 +80,32 @@ def _span_text(span: dict) -> str:
     return "".join(ch["c"] for ch in span["chars"])
 
 
+def _hidden_text(page: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Text drawn before an image that covers it (a scan laid over its own OCR layer): not what the reader sees."""
+    log = page.get_bboxlog()
+    hidden = []
+    for i, (kind, box) in enumerate(log):
+        if "text" not in kind:
+            continue
+        r = pymupdf.Rect(box)
+        if any(k == "fill-image" and pymupdf.Rect(b).contains(r) for k, b in log[i + 1:]):
+            hidden.append(r)
+    return hidden
+
+
 def preflight(pdf: pymupdf.Document) -> list[int]:
     """Return the 1-based numbers of scanned pages; raise ScannedPdfError if every page is scanned."""
     scanned: list[int] = []
     letters_total = 0
     for pno, page in enumerate(pdf, start=1):
         visible = invisible = 0
+        hidden = _hidden_text(page)
         for block in page.get_text("rawdict", flags=TEXT_FLAGS)["blocks"]:
             for line in block.get("lines", []):
                 for span in line["spans"]:
                     n = _letters(_span_text(span))
-                    if _visible(span):
+                    r = pymupdf.Rect(span["bbox"])
+                    if _visible(span) and not any(h.contains((r.tl + r.br) / 2) for h in hidden):
                         visible += n
                     else:
                         invisible += n

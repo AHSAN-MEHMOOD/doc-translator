@@ -49,7 +49,33 @@ def _parser() -> argparse.ArgumentParser:
     t.add_argument("--model", default="gemini-3.8-flash")
     t.add_argument("--thinking", default="low", help="Gemini thinking level")
     t.add_argument("--cache", default=str(Path.home() / ".cache" / "doctranslate" / "tm.sqlite"))
+    s = sub.add_parser("serve", help="run the website on this computer")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--data", type=Path, default=Path("web-data"), help="where jobs and their files are kept")
+    s.add_argument("--demo", action="store_true", help="use the demo translator (no API calls, not a translation)")
+    s.add_argument("--retention-hours", type=float, default=24, help="delete files this long after a job ends")
+    s.add_argument("--model", default="gemini-3.8-flash")
+    s.add_argument("--thinking", default="low", help="Gemini thinking level")
     return ap
+
+
+def _serve(args) -> int:
+    try:
+        import uvicorn
+
+        from doctranslate.web.app import Settings, create_app
+    except ImportError:
+        raise UsageError("the website needs the web extra: pip install -e .[web]") from None
+    import logging
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    app = create_app(Settings(args.data, demo=args.demo, retention_hours=args.retention_hours,
+                              model=args.model, thinking=args.thinking))
+    mode = "demo mode (no translation service)" if app.state.demo else f"Gemini {args.model}"
+    print(f"DocTranslate on http://{args.host}:{args.port}  ({mode}; files in {args.data})", file=sys.stderr)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
 
 
 def _provider(args, tgt):
@@ -107,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = _parser().parse_args(argv)
     try:
-        return _translate(args)
+        return _serve(args) if args.command == "serve" else _translate(args)
     except UsageError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

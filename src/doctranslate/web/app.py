@@ -1,0 +1,212 @@
+"""The website: pages, the job API and the background worker (doctranslate serve).
+
+Runs locally; binds to 127.0.0.1 by default. Never logs document text.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import tempfile
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from doctranslate.glossary import load_glossary
+from doctranslate.pipeline import SUPPORTED, UsageError, check_request
+from doctranslate.web.jobs import Job, JobStore
+from doctranslate.web.worker import Worker
+
+log = logging.getLogger(__name__)
+
+PACKAGE = Path(__file__).resolve().parent
+MAGIC = {".pdf": b"%PDF", ".docx": b"PK\x03\x04"}
+MEDIA = {".pdf": "application/pdf",
+         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+CHUNK = 1024 * 1024
+_UNSAFE = re.compile(r"[^\w\- ]", re.UNICODE)
+
+
+def _default_cache() -> str:
+    return str(Path.home() / ".cache" / "doctranslate" / "tm.sqlite")
+
+
+@dataclass
+class Settings:
+    data_dir: Path
+    demo: bool = False
+    retention_hours: float = 24
+    max_upload_mb: int = 50
+    start_worker: bool = True
+    cache: str = field(default_factory=_default_cache)
+    showcase_dir: Path = PACKAGE / "static" / "showcase"
+    model: str = "gemini-3.8-flash"
+    thinking: str = "low"
+
+
+def has_api_key() -> bool:
+    return bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+
+
+def download_name(filename: str, target: str, ext: str) -> str:
+    """A safe, readable name for the translated file: the upload's own name without any path, quotes or
+    symbols (letters of every script are kept), then .<target><ext>."""
+    base = re.split(r"[\\/]", filename)[-1]
+    stem = base[: -len(ext)] if base.lower().endswith(ext) else base.rsplit(".", 1)[0]
+    stem = _UNSAFE.sub("_", stem).strip(" ._")[:80].strip(" ._")
+    return f"{stem or 'document'}.{target}{ext}"
+
+
+def _provider_factory(settings: Settings, demo: bool):
+    if demo:
+        from doctranslate.translate.providers import FakeProvider
+
+        return FakeProvider
+
+    def gemini(tgt):
+        from doctranslate.translate.gemini_provider import GeminiProvider
+
+        return GeminiProvider(model=settings.model, thinking_level=settings.thinking)
+
+    return gemini
+
+
+def _error(status: int, message: str) -> JSONResponse:
+    return JSONResponse({"error": message}, status_code=status)
+
+
+async def _read_limited(upload: UploadFile, limit: int) -> bytes | None:
+    """The upload's bytes, or None when it is larger than ``limit``."""
+    parts, size = [], 0
+    while chunk := await upload.read(CHUNK):
+        size += len(chunk)
+        if size > limit:
+            return None
+        parts.append(chunk)
+    return b"".join(parts)
+
+
+def _check_glossary(data: bytes) -> str | None:
+    """An error message for a glossary the translator would refuse, else None."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "glossary.csv"
+        path.write_bytes(data)
+        try:
+            load_glossary(path)
+        except UnicodeDecodeError:
+            return "The glossary must be a UTF-8 CSV file."
+        except (ValueError, OSError):
+            return "The glossary CSV needs a header row 'source,target'."
+    return None
+
+
+def job_json(job: Job, settings: Settings) -> dict:
+    return {
+        "id": job.id,
+        "status": job.status,
+        "phase": job.phase,
+        "done": job.done,
+        "total": job.total,
+        "error": job.error,
+        "qa": job.qa,
+        "filename": job.filename,
+        "source": job.source,
+        "target": job.target,
+        "profile": job.profile,
+        "ext": job.ext,
+        "expires_at": JobStore.expires_at(job, settings.retention_hours),
+        "download_name": download_name(job.filename, job.target, job.ext),
+    }
+
+
+def create_app(settings: Settings) -> FastAPI:
+    store = JobStore(settings.data_dir)
+    demo = settings.demo or not has_api_key()
+    worker = Worker(store, _provider_factory(settings, demo), settings.cache, settings.retention_hours)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if settings.start_worker:
+            worker.start()
+        yield
+        if settings.start_worker:
+            worker.stop()
+
+    app = FastAPI(title="DocTranslate", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.settings, app.state.store, app.state.worker, app.state.demo = settings, store, worker, demo
+
+    @app.post("/api/jobs", status_code=201)
+    async def create_job(file: UploadFile = File(...), source: str = Form(...), target: str = Form(...),
+                         profile: str = Form("general"), glossary: UploadFile | None = File(None)):
+        name = file.filename or "document"
+        ext = Path(re.split(r"[\\/]", name)[-1]).suffix.lower()
+        if ext not in SUPPORTED:
+            return _error(400, "Only Word (.docx) and PDF (.pdf) files are supported.")
+        if source == target:
+            return _error(400, "The source and target languages are the same.")
+        try:
+            check_request(ext, source, target, profile)
+        except UsageError as e:
+            return _error(400, str(e))
+        data = await _read_limited(file, settings.max_upload_mb * 1024 * 1024)
+        if data is None:
+            return _error(413, f"The file is larger than {settings.max_upload_mb} MB.")
+        if not data:
+            return _error(400, "The file is empty.")
+        if not data.startswith(MAGIC[ext]):
+            return _error(400, f"The file does not look like a {ext} file.")
+        gloss = None
+        if glossary is not None and glossary.filename:
+            gloss = await _read_limited(glossary, CHUNK)
+            if gloss is None:
+                return _error(413, "The glossary is larger than 1 MB.")
+            problem = _check_glossary(gloss)
+            if problem:
+                return _error(400, problem)
+        job = store.create(name, ext, source, target, profile, data, gloss)
+        log.info("job %s queued (%s, %s -> %s)", job.id, ext, source, target)
+        return {"id": job.id}
+
+    def _get(job_id: str) -> Job | None:
+        return store.get(job_id) if re.fullmatch(r"[A-Za-z0-9_-]{16,64}", job_id) else None
+
+    @app.get("/api/jobs/{job_id}")
+    def job_status(job_id: str):
+        job = _get(job_id)
+        return job_json(job, settings) if job else _error(404, "Job not found or already deleted.")
+
+    @app.get("/api/jobs/{job_id}/download")
+    def download(job_id: str):
+        job = _get(job_id)
+        if job is None:
+            return _error(404, "Job not found or already deleted.")
+        out = store.job_dir(job.id) / f"output{job.ext}"
+        if job.status != "done" or not out.exists():
+            return _error(409, "The translation is not ready.")
+        return FileResponse(out, media_type=MEDIA[job.ext],
+                            filename=download_name(job.filename, job.target, job.ext))
+
+    @app.get("/api/jobs/{job_id}/preview.png")
+    def preview(job_id: str):
+        job = _get(job_id)
+        png = store.job_dir(job.id) / "preview.png" if job else None
+        if png is None or not png.exists():
+            return _error(404, "No preview.")
+        return FileResponse(png, media_type="image/png")
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete(job_id: str):
+        job = _get(job_id)
+        if job is None:
+            return _error(404, "Job not found or already deleted.")
+        if job.status == "running":
+            return _error(409, "The job is running; it can be deleted when it finishes.")
+        store.delete(job.id)
+        log.info("job %s deleted on request", job.id)
+        return Response(status_code=204)
+
+    return app

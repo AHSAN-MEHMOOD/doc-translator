@@ -17,7 +17,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "rapidfuzz>=3"]
+dev = ["pytest>=8", "rapidfuzz>=3", "httpx>=0.27"]
+web = ["fastapi>=0.110", "uvicorn>=0.29", "jinja2>=3.1", "python-multipart>=0.0.9"]
 
 [project.scripts]
 doctranslate = "doctranslate.cli:main"
@@ -26,7 +27,7 @@ doctranslate = "doctranslate.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-doctranslate = ["profile_data/*.toml", "fonts/*"]
+doctranslate = ["profile_data/*.toml", "fonts/*", "web/templates/*", "web/static/*", "web/static/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

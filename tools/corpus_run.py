@@ -82,16 +82,23 @@ def page_range(src: Path, pages: str, tmp: Path) -> Path:
     return out
 
 
-def run_one(src: Path, name: str, source: str, target: str, provider: str) -> dict:
+def run_one(src: Path, name: str, source: str, target: str, provider: str) -> dict | None:
+    """Translate one file; None when it failed (earlier output, images and summary row are then kept)."""
     out = OUT / f"{Path(name).stem}.{target}.pdf"
+    trial = out.with_name(out.stem + ".new.pdf")
     t0 = time.time()
-    code = cli_main(["translate", str(src), "-o", str(out), "--source", source, "--target", target,
+    code = cli_main(["translate", str(src), "-o", str(trial), "--source", source, "--target", target,
                      "--provider", provider, "--cache", ":memory:"])
     seconds = round(time.time() - t0, 1)
-    row = {"file": name, "direction": f"{source}:{target}", "seconds": seconds}
+    trial_qa = trial.with_name(trial.name + ".qa.json")
     if code != 0:
-        print(f"  exit code {code}", file=sys.stderr)
-        return row
+        print(f"  exit code {code}: earlier output kept", file=sys.stderr)
+        trial.unlink(missing_ok=True)
+        trial_qa.unlink(missing_ok=True)
+        return None
+    trial.replace(out)
+    trial_qa.replace(out.with_name(out.name + ".qa.json"))
+    row = {"file": name, "direction": f"{source}:{target}", "seconds": seconds}
     r = json.loads(out.with_name(out.name + ".qa.json").read_text(encoding="utf-8"))
     steps = Counter(e["step"] for e in r["pdf"]["overflow"])
     row.update(pages=r["pdf"]["pages_in"], input_tokens=r["input_tokens"], output_tokens=r["output_tokens"],
@@ -156,8 +163,9 @@ def main(argv: list[str] | None = None) -> int:
                     side_by_side([src, out] + ([babel] if babel.exists() else []), OUT / f"{Path(name).stem}.{target}")
                     continue
                 row = run_one(src, label, source, target, args.provider)
-                rows.append(row)
-                print(f"  {row}", file=sys.stderr)
+                if row is not None:
+                    rows.append(row)
+                    print(f"  {row}", file=sys.stderr)
     if rows:
         print(f"summary: {update_summary(rows)}", file=sys.stderr)
     return 0

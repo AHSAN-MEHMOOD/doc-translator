@@ -250,3 +250,17 @@ def test_width_fit_for_nastaliq_fonts_is_fixed():
     assert width_fit("Calibri", 86.0, 100.0) == 0.86
     assert width_fit("Calibri", 50.0, 100.0) == 0.8
     assert width_fit("Arial", 0, 0) == 1.0
+
+
+def test_row_pieces_are_not_joined_across_a_cell_border(tmp_path):
+    # two table cells on one baseline, a short gap with a vertical rule in it: two lines, not one
+    import pymupdf
+    from doctranslate.pdf.extract import page_lines
+    from tests.helpers.pdf_factory import _new, _save
+    doc = _new()
+    page = doc[0]
+    page.insert_text((72, 100), "Applicant name", fontsize=11, fontname="helv")
+    page.draw_line((152, 85), (152, 105))
+    page.insert_text((158, 100), "Ahmed Khan of Lahore", fontsize=11, fontname="helv")
+    page = pymupdf.open(_save(doc, tmp_path / "cells.pdf"))[0]
+    assert [ln.text.strip() for ln in page_lines(page)] == ["Applicant name", "Ahmed Khan of Lahore"]

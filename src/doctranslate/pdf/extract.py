@@ -218,19 +218,49 @@ def page_lines(page: pymupdf.Page) -> list[Line]:
             # MuPDF's blocks are unreliable for text turned against the page (/Rotate): group by geometry alone
             block_no = 0 if view.m else block["number"]
             lines.append(Line(spans, tuple(box), view.horizontal(line["dir"]), block_no))
-    return _join_row_pieces(lines)
+    return _join_row_pieces(lines, page)
 
 
-def _join_row_pieces(lines: list[Line]) -> list[Line]:
+def _v_rules(page: pymupdf.Page) -> list[Box]:
+    """Every vertical line drawn on the page (rules, and the left and right edges of boxes), screen coordinates."""
+    out: list[Box] = []
+    m = page.rotation_matrix if page.rotation else pymupdf.Identity
+    for d in page.get_drawings():
+        for item in d["items"]:
+            if item[0] == "l":
+                a, b = item[1] * m, item[2] * m
+                if abs(a.x - b.x) < 1 and abs(a.y - b.y) > 5:
+                    out.append((a.x, min(a.y, b.y), a.x, max(a.y, b.y)))
+            elif item[0] == "re":
+                r = pymupdf.Rect(item[1]) * m
+                if r.height > 5 and r.width > 1:
+                    out += [(r.x0, r.y0, r.x0, r.y1), (r.x1, r.y0, r.x1, r.y1)]
+    return out
+
+
+def _ruled_gap(rules: list[Box], x0: float, x1: float, y0: float, y1: float) -> bool:
+    """A vertical rule crosses the gap between two row pieces (a table cell border): they stay apart."""
+    return any(x0 - 0.5 <= r[0] <= x1 + 0.5 and r[1] < y1 and r[3] > y0 for r in rules)
+
+
+def _join_row_pieces(lines: list[Line], page: pymupdf.Page | None = None) -> list[Line]:
     """Join neighbouring lines of one block that share a baseline: justified output (LaTeX) often draws a row
-    in pieces, and MuPDF makes a line of each piece when the gap between them is wide."""
+    in pieces, and MuPDF makes a line of each piece when the gap between them is wide. Pieces with a vertical
+    rule between them are separate table cells and stay apart."""
     out: list[Line] = []
+    rules: list[Box] | None = None
     for ln in lines:
         prev = out[-1] if out else None
         if prev is not None and prev.block_no == ln.block_no and prev.horizontal and ln.horizontal:
             size = prev.spans[-1].style.size
             gap = ln.bbox[0] - prev.bbox[2]
             if abs(ln.baseline - prev.baseline) <= ROW_TOLERANCE * size and -0.5 <= gap <= COLUMN_GAP * size:
+                if rules is None:
+                    rules = _v_rules(page) if page is not None else []
+                y0, y1 = max(prev.bbox[1], ln.bbox[1]), min(prev.bbox[3], ln.bbox[3])
+                if _ruled_gap(rules, prev.bbox[2], ln.bbox[0], y0, y1):
+                    out.append(ln)
+                    continue
                 last = prev.spans[-1]
                 if not last.text.endswith(" ") and not ln.text.startswith(" "):
                     y0, y1 = last.bbox[1], last.bbox[3]
